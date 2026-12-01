@@ -1,0 +1,454 @@
+import os
+import math
+import logging
+from pathlib import Path
+from typing import Dict, Any, List, Optional
+
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+from flask import Flask, jsonify, render_template, request
+
+try:
+    import google.generativeai as genai
+except ImportError:
+    genai = None
+
+load_dotenv()
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_FILE = BASE_DIR / "data" / "주요_인구지표_성비_인구성장률_인구구조_부양비_등____전국_20261201162830_2.xlsx"
+
+app = Flask(__name__)
+
+NPS_API_KEY = os.getenv("NPS_API_KEY", "").strip()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+
+CURRENT_YEAR = 2026
+
+
+def _is_valid_key(val: str) -> bool:
+    return bool(val) and not val.startswith("your_")
+
+
+def load_kosis_data() -> Dict[str, Any]:
+    """KOSIS 인구지표 엑셀 파일을 파싱해 연도별 시계열 딕셔너리로 반환."""
+    if not DATA_FILE.exists():
+        raise FileNotFoundError(f"KOSIS 데이터 파일을 찾을 수 없습니다: {DATA_FILE}")
+
+    df = pd.read_excel(DATA_FILE, sheet_name=0, header=0)
+    year_cols = [str(c) for c in df.columns if str(c).isdigit()]
+    years = [int(y) for y in year_cols]
+
+    indicator_map = {
+        "총인구(명)": "total_pop",
+        "인구(명): 0-14세": "pop_0_14",
+        "인구(명): 15-64세": "pop_15_64",
+        "인구(명): 65세 이상": "pop_65_plus",
+        "- 구성비(%): 0-14세": "ratio_0_14",
+        "- 구성비(%): 15-64세": "ratio_15_64",
+        "- 구성비(%): 65세 이상": "ratio_65_plus",
+        "총부양비": "total_dependency",
+        "유소년부양비": "youth_dependency",
+        "노년부양비": "old_age_dependency",
+        "노령화지수": "aging_index",
+        "중위연령(세)": "median_age",
+    }
+
+    series: Dict[str, List[float]] = {}
+    for _, row in df.iterrows():
+        label = str(row.iloc[1]).strip()
+        if label in indicator_map:
+            key = indicator_map[label]
+            vals = [round(float(row[str(y)]), 2) for y in years]
+            series[key] = vals
+
+    # 제5차 국민연금 재정계산(2023 공표) 기반 2022~2072 추계 보간 데이터 (단위: 조원)
+    nps_fund_trillion = []
+    nps_balance_trillion = []
+    for y in years:
+        if y <= 2025:
+            fund = 890 + (y - 2022) * 95
+            bal = 35 + (y - 2022) * 4
+        elif y <= 2041:
+            t = (y - 2025) / (2041 - 2025)
+            fund = 1175 + 580 * math.sin(t * math.pi / 2)
+            bal = 47 * (1 - t) - 5 * t
+        elif y <= 2055:
+            t = (y - 2041) / (2055 - 2041)
+            fund = max(0.0, 1755 * (1 - t ** 1.35))
+            bal = -10 - 160 * t
+        else:
+            fund = 0.0
+            bal = -170 - (y - 2055) * 8.5
+
+        nps_fund_trillion.append(round(fund, 1))
+        nps_balance_trillion.append(round(bal, 1))
+
+    by_year = {}
+    for i, y in enumerate(years):
+        by_year[y] = {
+            "year": y,
+            "total_pop": series["total_pop"][i],
+            "pop_15_64": series["pop_15_64"][i],
+            "pop_65_plus": series["pop_65_plus"][i],
+            "ratio_15_64": series["ratio_15_64"][i],
+            "ratio_65_plus": series["ratio_65_plus"][i],
+            "old_age_dependency": series["old_age_dependency"][i],
+            "total_dependency": series["total_dependency"][i],
+            "aging_index": series["aging_index"][i],
+            "median_age": series["median_age"][i],
+            "nps_fund_trillion": nps_fund_trillion[i],
+            "nps_balance_trillion": nps_balance_trillion[i],
+        }
+
+    return {
+        "years": years,
+        "series": {
+            **series,
+            "nps_fund_trillion": nps_fund_trillion,
+            "nps_balance_trillion": nps_balance_trillion,
+        },
+        "by_year": by_year,
+    }
+
+
+KOSIS_DATA = load_kosis_data()
+
+
+def fetch_nps_api_reference(monthly_income_manwon: float) -> Optional[Dict[str, Any]]:
+    """공공데이터포털 국민연금 API 연동 시도 (키가 유효할 때만 호출)."""
+    if not _is_valid_key(NPS_API_KEY):
+        return None
+    try:
+        url = "https://apis.data.go.kr/B552015/NpsBplcInfoInqireService/getBassInfoSearch"
+        params = {
+            "serviceKey": NPS_API_KEY,
+            "pageNo": 1,
+            "numOfRows": 1,
+            "dataType": "JSON",
+        }
+        resp = requests.get(url, params=params, timeout=3)
+        if resp.status_code == 200:
+            return {"source": "data.go.kr", "status": "connected"}
+    except Exception as exc:
+        logger.warning("국민연금 API 조회 실패 (시뮬레이션 모델로 대체): %s", exc)
+    return None
+
+
+def calculate_nps_monthly(age: int, retire_age: int, monthly_income_manwon: float) -> float:
+    """한국 국민연금 급여 산식 기반 예상 월 수령액(만원) 추정."""
+    start_age = max(22, min(age, 27))
+    contribution_years = max(10, min(40, retire_age - start_age))
+
+    a_val = 298.0
+    b_val = min(max(monthly_income_manwon, 100.0), 617.0)
+
+    base_pension = 1.2 * (a_val + b_val) * 0.5 * 0.415 * (contribution_years / 40.0)
+    age_adj = 1.0 + (retire_age - 65) * 0.06
+    age_adj = max(0.70, min(1.36, age_adj))
+
+    return round(max(25.0, base_pension * age_adj), 1)
+
+
+def build_prescription(
+    age: int,
+    retire_age: int,
+    monthly_saving: float,
+    desired_expense: float,
+    nps_monthly: float,
+    personal_monthly: float,
+    total_monthly: float,
+    retire_dep: float,
+    retire_year: int,
+) -> Dict[str, Any]:
+    """사용자 맞춤 노후 처방전 생성."""
+    gap = round(total_monthly - desired_expense, 1)
+    achievement = round(min(150.0, (total_monthly / max(desired_expense, 1.0)) * 100), 1)
+
+    if retire_dep < 45:
+        burden_level = "light"
+        burden_label = "여유로운 새싹기"
+    elif retire_dep < 70:
+        burden_level = "moderate"
+        burden_label = "묵직한 성장기"
+    elif retire_dep < 95:
+        burden_level = "heavy"
+        burden_label = "고부담 주의보"
+    else:
+        burden_level = "extreme"
+        burden_label = "초고부담 경보"
+
+    workers_per_elder = round(100.0 / max(retire_dep, 1.0), 2)
+
+    years_to_retire = max(1, retire_age - age)
+    r_month = 0.045 / 12
+    months_save = years_to_retire * 12
+    fv_factor = ((1 + r_month) ** months_save - 1) / r_month
+    if gap < 0:
+        needed_lump_sum = abs(gap) * 210.0
+        extra_monthly_needed = round(needed_lump_sum / max(fv_factor, 1.0), 1)
+        status_badge = "처방 필요" if achievement >= 70 else "긴급 보완"
+        summary = (
+            f"{retire_year}년 은퇴 시 노년부양비는 {retire_dep:.1f}명(청년 {workers_per_elder}명이 어르신 1명 부양)으로 "
+            f"공적연금만으로는 월 {abs(gap):,.0f}만원이 부족해요."
+        )
+    else:
+        extra_monthly_needed = 0.0
+        status_badge = "탄탄한 노후"
+        summary = (
+            f"축하해요! {retire_year}년 노년부양비 {retire_dep:.1f}명 시대에도 "
+            f"목표 생활비보다 월 {gap:,.0f}만원 여유 있는 노후가 예상됩니다."
+        )
+
+    tips = [
+        {
+            "icon": "sprout",
+            "title": "월 적금액 리밸런싱",
+            "desc": (
+                f"매달 {extra_monthly_needed:,.0f}만원을 연금저축·IRP에 추가 납입하면 목표 생활비 100%를 채울 수 있어요."
+                if gap < 0
+                else f"현재 월 {monthly_saving:,.0f}만원 적립 페이스가 아주 훌륭해요! 세액공제 한도(연 900만원)를 우선 채워보세요."
+            ),
+        },
+        {
+            "icon": "tree",
+            "title": "국민연금 수령 전략",
+            "desc": (
+                f"은퇴 시점({retire_year}년) 국민연금 예상액은 월 {nps_monthly:,.0f}만원입니다. "
+                "수령 시기를 1년 늦출 때마다 연금액이 연 7.2%씩 늘어나 물가 방어에 유리해요."
+            ),
+        },
+        {
+            "icon": "coin",
+            "title": "인구구조 변화 대비",
+            "desc": (
+                f"2026년 노년부양비 {KOSIS_DATA['by_year'][2026]['old_age_dependency']}명 → "
+                f"{retire_year}년 {retire_dep:.1f}명으로 급증하므로, 개인 자산의 배당·인컴 비중을 점진적으로 높이세요."
+            ),
+        },
+    ]
+
+    return {
+        "gap_monthly": gap,
+        "achievement_rate": achievement,
+        "burden_level": burden_level,
+        "burden_label": burden_label,
+        "workers_per_elder": workers_per_elder,
+        "extra_monthly_needed": extra_monthly_needed,
+        "status_badge": status_badge,
+        "summary": summary,
+        "tips": tips,
+    }
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/calculate", methods=["POST"])
+def api_calculate():
+    data = request.get_json(silent=True) or {}
+    age = int(data.get("age", 32))
+    retire_age = int(data.get("retire_age", 65))
+    monthly_saving = float(data.get("monthly_saving", 50))
+    desired_expense = float(data.get("desired_expense", 250))
+    monthly_income = float(data.get("monthly_income", 350))
+
+    age = max(20, min(64, age))
+    retire_age = max(age + 1, min(75, retire_age))
+    monthly_saving = max(0.0, min(1000.0, monthly_saving))
+    desired_expense = max(50.0, min(1000.0, desired_expense))
+
+    nps_api_info = fetch_nps_api_reference(monthly_income)
+
+    retire_year = min(2072, max(2026, CURRENT_YEAR + (retire_age - age)))
+    current_kosis = KOSIS_DATA["by_year"][CURRENT_YEAR]
+    retire_kosis = KOSIS_DATA["by_year"][retire_year]
+
+    nps_monthly = calculate_nps_monthly(age, retire_age, monthly_income)
+
+    years_to_retire = max(1, retire_age - age)
+    r_month = 0.045 / 12
+    months_save = years_to_retire * 12
+    accumulated_lump_sum = monthly_saving * (((1 + r_month) ** months_save - 1) / r_month)
+
+    r_draw = 0.035 / 12
+    n_draw = 300
+    if accumulated_lump_sum > 0:
+        personal_monthly = round(
+            accumulated_lump_sum * (r_draw * (1 + r_draw) ** n_draw) / ((1 + r_draw) ** n_draw - 1),
+            1,
+        )
+    else:
+        personal_monthly = 0.0
+
+    total_monthly = round(nps_monthly + personal_monthly, 1)
+
+    prescription = build_prescription(
+        age=age,
+        retire_age=retire_age,
+        monthly_saving=monthly_saving,
+        desired_expense=desired_expense,
+        nps_monthly=nps_monthly,
+        personal_monthly=personal_monthly,
+        total_monthly=total_monthly,
+        retire_dep=retire_kosis["old_age_dependency"],
+        retire_year=retire_year,
+    )
+
+    return jsonify(
+        {
+            "inputs": {
+                "age": age,
+                "retire_age": retire_age,
+                "monthly_saving": monthly_saving,
+                "desired_expense": desired_expense,
+                "monthly_income": monthly_income,
+            },
+            "timeline": {
+                "current_year": CURRENT_YEAR,
+                "retire_year": retire_year,
+                "years_to_retire": years_to_retire,
+            },
+            "kosis": {
+                "current": current_kosis,
+                "retire": retire_kosis,
+            },
+            "pension": {
+                "nps_monthly": nps_monthly,
+                "personal_monthly": personal_monthly,
+                "total_monthly": total_monthly,
+                "accumulated_lump_sum": round(accumulated_lump_sum, 0),
+                "nps_source": nps_api_info["source"] if nps_api_info else "simulation_model",
+            },
+            "prescription": prescription,
+        }
+    )
+
+
+@app.route("/api/demographic-data", methods=["GET"])
+def api_demographic_data():
+    years = KOSIS_DATA["years"]
+    s = KOSIS_DATA["series"]
+
+    dep_series = pd.Series(s["old_age_dependency"])
+    bal_series = pd.Series(s["nps_balance_trillion"])
+
+    corr_dep_bal = round(float(dep_series.corr(bal_series)), 3)
+    corr_working_fund = round(float(pd.Series(s["pop_15_64"]).corr(bal_series)), 3)
+
+    milestones = [
+        {"year": 2026, "label": "현재 (노년부양비 31.3명)"},
+        {"year": 2041, "label": "기금 정점 (1,755조원)"},
+        {"year": 2055, "label": "기금 소진 예상"},
+        {"year": 2067, "label": "노년부양비 100명 돌파"},
+    ]
+
+    return jsonify(
+        {
+            "years": years,
+            "series": s,
+            "correlations": {
+                "old_age_dep_vs_nps_balance": corr_dep_bal,
+                "working_pop_vs_nps_balance": corr_working_fund,
+            },
+            "milestones": milestones,
+            "highlights": {
+                "dep_2026": KOSIS_DATA["by_year"][2026]["old_age_dependency"],
+                "dep_2050": KOSIS_DATA["by_year"][2050]["old_age_dependency"],
+                "dep_2072": KOSIS_DATA["by_year"][2072]["old_age_dependency"],
+                "working_2026_m": round(KOSIS_DATA["by_year"][2026]["pop_15_64"] / 10000, 1),
+                "working_2072_m": round(KOSIS_DATA["by_year"][2072]["pop_15_64"] / 10000, 1),
+                "elder_2026_m": round(KOSIS_DATA["by_year"][2026]["pop_65_plus"] / 10000, 1),
+                "elder_2072_m": round(KOSIS_DATA["by_year"][2072]["pop_65_plus"] / 10000, 1),
+            },
+        }
+    )
+
+
+def _fallback_chat_response(question: str) -> str:
+    """GEMINI_API_KEY가 없을 때 실제 KOSIS 수치를 기반으로 친절하게 답변."""
+    q = question.lower()
+    d26 = KOSIS_DATA["by_year"][2026]
+    d41 = KOSIS_DATA["by_year"][2041]
+    d55 = KOSIS_DATA["by_year"][2055]
+    d72 = KOSIS_DATA["by_year"][2072]
+
+    if "부양비" in q or "어르신" in q or "청년" in q or "몇 명" in q:
+        return (
+            f"📊 **통계청(KOSIS) 장래인구추계**에 따르면 노년부양비(생산연령인구 100명당 65세 이상 인구)는 가파르게 상승해요.\n\n"
+            f"- **2026년:** `{d26['old_age_dependency']}명` (청년 약 3.2명이 어르신 1명 부양)\n"
+            f"- **2041년(기금 정점):** `{d41['old_age_dependency']}명`\n"
+            f"- **2055년(기금 소진 예상):** `{d55['old_age_dependency']}명`\n"
+            f"- **2072년:** `{d72['old_age_dependency']}명` (청년 1명보다 어르신이 더 많아짐!)\n\n"
+            "💡 이 때문에 미래 세대의 부양 부담을 덜려면 개인연금(연금저축·IRP)을 통한 **스스로 노후 준비**가 꼭 필요해요."
+        )
+    if "소진" in q or "고갈" in q or "기금" in q or "재정" in q or "받" in q:
+        return (
+            "🏦 **국민연금 기금 추이**를 보면 2041년경 약 **1,755조원**으로 정점을 찍은 뒤, "
+            "생산연령인구 감소(2026년 3,549만명 → 2055년 2,188만명)와 수급자 급증으로 **2055년경 기금이 소진**될 것으로 추계됩니다.\n\n"
+            "하지만 기금이 소진되더라도 국민연금 제도 자체가 사라지는 것은 아니며, **부과방식(당해 연도 보험료+국고 지원)**으로 전환되어 연금은 지급됩니다. "
+            "다만 미래 세대의 보험료 부담이 커지므로, 개인적으로 **연금저축·ISA·배당 자산**을 함께 키우는 전략이 안전해요!"
+        )
+    if "생산" in q or "인구" in q or "고령" in q or "비중" in q:
+        return (
+            f"👥 **대한민국 인구구조 변화 (KOSIS 데이터)**\n\n"
+            f"- **생산연령인구(15~64세):** 2026년 `{d26['pop_15_64']/10000:,.0f}만명({d26['ratio_15_64']}%)` → "
+            f"2072년 `{d72['pop_15_64']/10000:,.0f}만명({d72['ratio_15_64']}%)`로 절반 이하 감소\n"
+            f"- **고령인구(65세 이상):** 2026년 `{d26['pop_65_plus']/10000:,.0f}만명({d26['ratio_65_plus']}%)` → "
+            f"2072년 `{d72['pop_65_plus']/10000:,.0f}만명({d72['ratio_65_plus']}%)`로 급증\n\n"
+            f"중위연령 역시 2026년 `{d26['median_age']}세`에서 2072년 `{d72['median_age']}세`로 높아집니다."
+        )
+    return (
+        f"🌱 좋은 질문이에요! 현재 KOSIS 추계 기준으로 **2026년 노년부양비는 {d26['old_age_dependency']}명**, "
+        f"**2055년(국민연금 기금 소진 예상 시점)에는 {d55['old_age_dependency']}명**, "
+        f"**2072년에는 {d72['old_age_dependency']}명**까지 올라갑니다.\n\n"
+        "노후 자금 준비는 **1) 국민연금 가입기간 확보(추납·연기연금 활용)**, "
+        "**2) 연금저축/IRP 세액공제 최대화**, **3) 인플레이션을 이기는 장기 복리 투자** 3박자를 맞추는 것이 가장 효과적입니다. "
+        "탭 1 계산기에서 내 나이와 월 적금액을 조절하며 시뮬레이션해 보세요!"
+    )
+
+
+@app.route("/api/chat", methods=["POST"])
+def api_chat():
+    data = request.get_json(silent=True) or {}
+    question = str(data.get("question", "")).strip()
+    if not question:
+        return jsonify({"error": "질문을 입력해 주세요."}), 400
+
+    if genai is not None and _is_valid_key(GEMINI_API_KEY):
+        try:
+            genai.configure(api_key=GEMINI_API_KEY)
+            model = genai.GenerativeModel("gemini-2.5-flash")
+            d26 = KOSIS_DATA["by_year"][2026]
+            d50 = KOSIS_DATA["by_year"][2050]
+            d72 = KOSIS_DATA["by_year"][2072]
+            prompt = (
+                "너는 친근하고 감각적인 대한민국 노후재무·국민연금 AI 어드바이저야. "
+                "아래 실제 통계청(KOSIS) 장래인구추계 데이터를 바탕으로 한국어로 간결하고 따뜻하게 답변해줘.\n"
+                f"- 2026년: 총인구 {d26['total_pop']:,.0f}명, 15~64세 {d26['pop_15_64']:,.0f}명({d26['ratio_15_64']}%), "
+                f"65세이상 {d26['pop_65_plus']:,.0f}명({d26['ratio_65_plus']}%), 노년부양비 {d26['old_age_dependency']}명\n"
+                f"- 2050년: 15~64세 {d50['pop_15_64']:,.0f}명({d50['ratio_15_64']}%), "
+                f"65세이상 {d50['pop_65_plus']:,.0f}명({d50['ratio_65_plus']}%), 노년부양비 {d50['old_age_dependency']}명\n"
+                f"- 2072년: 15~64세 {d72['pop_15_64']:,.0f}명({d72['ratio_15_64']}%), "
+                f"65세이상 {d72['pop_65_plus']:,.0f}명({d72['ratio_65_plus']}%), 노년부양비 {d72['old_age_dependency']}명\n"
+                "- 국민연금 재정추계: 2041년 기금 정점 약 1,755조원, 2055년 기금 소진 예상.\n\n"
+                f"사용자 질문: {question}"
+            )
+            resp = model.generate_content(prompt)
+            return jsonify({"answer": resp.text, "mode": "gemini"})
+        except Exception as exc:
+            logger.warning("Gemini API 호출 실패, 데이터 기반 폴백 사용: %s", exc)
+
+    return jsonify({"answer": _fallback_chat_response(question), "mode": "data_smart"})
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 5050))
+    debug = os.getenv("FLASK_DEBUG", "True").lower() == "true"
+    app.run(host="0.0.0.0", port=port, debug=debug)

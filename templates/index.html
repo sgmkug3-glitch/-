@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>새싹연금 랩 | 게임형 국민연금·노후자금 계산기</title>
+
+  <!-- Fonts: Pretendard + Plus Jakarta Sans + Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" />
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="bg-orb bg-orb-1" aria-hidden="true"></div>
+  <div class="bg-orb bg-orb-2" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="20" cy="20" r="20" fill="#E6F5EA"/>
+            <path d="M20 31V18" stroke="#14532D" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M20 20C20 14 26 10 30 12C31 16 26 21 20 20Z" fill="#4ADE80" stroke="#14532D" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M20 22C20 17 14 13 10 15C9 19 14 23 20 22Z" fill="#22A06B" stroke="#14532D" stroke-width="2" stroke-linejoin="round"/>
+            <ellipse cx="20" cy="31.5" rx="7" ry="2" fill="#22A06B" fill-opacity="0.25"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-tag">KOSIS 통계청 추계 × 국민연금 시뮬레이터</div>
+          <h1 class="brand-title">새싹연금 랩 <span class="sparkle">🌱</span></h1>
+        </div>
+      </div>
+
+      <nav class="tab-nav" role="tablist" aria-label="메인 화면 전환">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="tab1">
+          <span class="tab-icon">🩺</span>
+          <span>노후 처방전 &amp; 부양 게임</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="tab2">
+          <span class="tab-icon">📊</span>
+          <span>인구·연금 그래프 &amp; AI 챗봇</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- ==================== TAB 1 ==================== -->
+    <main id="tab1" class="tab-panel active">
+      <div class="tab1-grid">
+        <section class="card input-card">
+          <div class="card-header">
+            <span class="pill-badge green">STEP 1 · 나의 정보 입력</span>
+            <h2>내 노후 체력 측정하기</h2>
+            <p class="card-sub">슬라이더를 움직이면 실시간으로 부양 부담과 노후 처방전이 바뀌어요!</p>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label">
+              <span>🎂 현재 나이</span>
+              <strong class="num-highlight"><span id="val-age">32</span>세</strong>
+            </div>
+            <input type="range" id="input-age" min="20" max="64" value="32" step="1" />
+            <div class="range-minmax"><span>20세</span><span>64세</span></div>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label">
+              <span>🏖️ 은퇴 희망 나이</span>
+              <strong class="num-highlight"><span id="val-retire-age">65</span>세</strong>
+            </div>
+            <input type="range" id="input-retire-age" min="55" max="72" value="65" step="1" />
+            <div class="range-minmax"><span>55세</span><span>72세</span></div>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label">
+              <span>💰 현재 월 개인 적금액 (연금저축·IRP 등)</span>
+              <strong class="num-highlight"><span id="val-saving">50</span>만원</strong>
+            </div>
+            <input type="range" id="input-saving" min="0" max="300" value="50" step="5" />
+            <div class="range-minmax"><span>0원</span><span>300만원</span></div>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label">
+              <span>🏡 노후 희망 월 생활비</span>
+              <strong class="num-highlight"><span id="val-expense">250</span>만원</strong>
+            </div>
+            <input type="range" id="input-expense" min="100" max="550" value="250" step="10" />
+            <div class="range-minmax"><span>100만원</span><span>550만원</span></div>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label">
+              <span>💼 현재 월 평균 소득 (국민연금 산정용)</span>
+              <strong class="num-highlight"><span id="val-income">350</span>만원</strong>
+            </div>
+            <input type="range" id="input-income" min="150" max="650" value="350" step="10" />
+            <div class="range-minmax"><span>150만원</span><span>650만원</span></div>
+          </div>
+        </section>
+
+        <div class="tab1-right">
+          <section class="card stage-card" id="stage-card">
+            <div class="stage-top">
+              <div>
+                <span class="pill-badge" id="burden-badge">여유로운 새싹기</span>
+                <h2 class="stage-title">
+                  <span id="retire-year-label">2059</span>년, 청년의 어깨 무게는?
+                </h2>
+              </div>
+              <div class="kosis-stat-box">
+                <span class="kosis-stat-label">KOSIS 노년부양비</span>
+                <strong class="kosis-stat-num" id="retire-dep-num">87.4</strong>
+                <span class="kosis-stat-unit">명 / 청년 100명당</span>
+              </div>
+            </div>
+
+            <div class="animation-stage burden-light" id="animation-stage">
+              <div class="stage-sky">
+                <span class="cloud c1">☁️</span>
+                <span class="cloud c2">☁️</span>
+                <span class="floating-weight" id="floating-weight">청년 1.14명이 어르신 1명 부양!</span>
+              </div>
+
+              <div class="characters-wrap" id="characters-wrap">
+                <svg class="carry-svg" viewBox="0 0 280 210" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <ellipse cx="140" cy="196" rx="58" ry="8" fill="#14532D" fill-opacity="0.12"/>
+
+                  <g class="elder elder-1">
+                    <rect x="118" y="64" width="44" height="36" rx="16" fill="#FDE68A" stroke="#14532D" stroke-width="2.5"/>
+                    <path d="M168 78V118" stroke="#92400E" stroke-width="3" stroke-linecap="round"/>
+                    <path d="M168 78C168 72 175 72 175 77" stroke="#92400E" stroke-width="3" stroke-linecap="round"/>
+                    <circle cx="140" cy="45" r="18" fill="#FFEDD5" stroke="#14532D" stroke-width="2.5"/>
+                    <path d="M123 42C123 30 133 25 142 26C151 27 157 34 157 42C152 38 145 36 140 36C134 36 128 38 123 42Z" fill="#F8FAFC" stroke="#14532D" stroke-width="2"/>
+                    <circle cx="133" cy="46" r="4" stroke="#14532D" stroke-width="1.8" fill="#FFFFFF" fill-opacity="0.6"/>
+                    <circle cx="147" cy="46" r="4" stroke="#14532D" stroke-width="1.8" fill="#FFFFFF" fill-opacity="0.6"/>
+                    <line x1="137" y1="46" x2="143" y2="46" stroke="#14532D" stroke-width="1.8"/>
+                    <path d="M136 54C138 56 142 56 144 54" stroke="#14532D" stroke-width="2" stroke-linecap="round"/>
+                  </g>
+
+                  <g class="elder elder-2">
+                    <rect x="122" y="22" width="36" height="28" rx="13" fill="#FCA5A5" stroke="#14532D" stroke-width="2.3"/>
+                    <circle cx="140" cy="14" r="13" fill="#FFEDD5" stroke="#14532D" stroke-width="2.3"/>
+                    <path d="M128 11C130 3 150 3 152 11Z" fill="#E2E8F0" stroke="#14532D" stroke-width="1.8"/>
+                    <circle cx="135" cy="14" r="1.8" fill="#14532D"/>
+                    <circle cx="145" cy="14" r="1.8" fill="#14532D"/>
+                  </g>
+
+                  <g class="youth-body">
+                    <path class="leg-left" d="M128 152L122 188" stroke="#14532D" stroke-width="9" stroke-linecap="round"/>
+                    <path class="leg-right" d="M152 152L158 188" stroke="#14532D" stroke-width="9" stroke-linecap="round"/>
+                    <ellipse cx="120" cy="190" rx="9" ry="5" fill="#4ADE80" stroke="#14532D" stroke-width="2"/>
+                    <ellipse cx="160" cy="190" rx="9" ry="5" fill="#4ADE80" stroke="#14532D" stroke-width="2"/>
+                    <rect x="115" y="102" width="50" height="54" rx="18" fill="#22A06B" stroke="#14532D" stroke-width="2.6"/>
+                    <circle cx="140" cy="128" r="8" fill="#FFFFFF" fill-opacity="0.9"/>
+                    <path d="M140 132V124M140 126C140 123 144 122 145 124C145 126 142 127 140 126Z" stroke="#22A06B" stroke-width="1.8" stroke-linecap="round"/>
+                    <path d="M117 114C104 108 105 92 118 90" stroke="#22A06B" stroke-width="9" stroke-linecap="round"/>
+                    <path d="M163 114C176 108 175 92 162 90" stroke="#22A06B" stroke-width="9" stroke-linecap="round"/>
+                    <circle cx="118" cy="90" r="5.5" fill="#FFEDD5" stroke="#14532D" stroke-width="2"/>
+                    <circle cx="162" cy="90" r="5.5" fill="#FFEDD5" stroke="#14532D" stroke-width="2"/>
+                    <circle cx="140" cy="86" r="19" fill="#FFEDD5" stroke="#14532D" stroke-width="2.5"/>
+                    <path d="M121 83C122 69 134 65 144 66C154 67 159 74 159 83C154 78 148 76 140 76C132 76 126 79 121 83Z" fill="#14532D"/>
+                    <circle cx="133" cy="88" r="2.2" fill="#14532D"/>
+                    <circle cx="147" cy="88" r="2.2" fill="#14532D"/>
+                    <path class="youth-mouth" d="M135 95C138 97 142 97 145 95" stroke="#14532D" stroke-width="2" stroke-linecap="round"/>
+                  </g>
+
+                  <g class="sweat-drops">
+                    <path d="M164 78C164 78 169 84 166 88C164 90 161 89 161 86C161 83 164 78 164 78Z" fill="#38BDF8" stroke="#0284C7" stroke-width="1.2"/>
+                    <path d="M114 82C114 82 109 88 112 92C114 94 117 93 117 90C117 87 114 82 114 82Z" fill="#38BDF8" stroke="#0284C7" stroke-width="1.2"/>
+                  </g>
+                </svg>
+              </div>
+
+              <div class="dep-compare-bar">
+                <div class="dep-item">
+                  <span>2026년 현재</span>
+                  <strong id="dep-now-val">31.3명</strong>
+                </div>
+                <div class="dep-arrow">➜</div>
+                <div class="dep-item highlight">
+                  <span id="dep-retire-yr-tag">2059년 은퇴 시</span>
+                  <strong id="dep-retire-val">87.4명</strong>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card prescription-card">
+            <div class="rx-header">
+              <div>
+                <span class="pill-badge" id="rx-status-badge">처방 필요</span>
+                <h2>맞춤형 노후 처방전 💊</h2>
+              </div>
+              <div class="rx-rate-box">
+                <span>목표 달성률</span>
+                <strong id="rx-achievement">82%</strong>
+              </div>
+            </div>
+
+            <p class="rx-summary" id="rx-summary">계산 중입니다...</p>
+
+            <div class="income-meter">
+              <div class="meter-labels">
+                <span>예상 월 노후소득: <strong id="total-monthly-val">0</strong>만원</span>
+                <span>희망 생활비: <strong id="desired-monthly-val">250</strong>만원</span>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill nps" id="bar-nps" style="width: 40%" title="국민연금"></div>
+                <div class="meter-fill personal" id="bar-personal" style="width: 30%" title="개인연금"></div>
+              </div>
+              <div class="meter-legend">
+                <span><i class="dot nps"></i> 국민연금 <b id="nps-monthly-val">0</b>만원</span>
+                <span><i class="dot personal"></i> 개인적립 연금 <b id="personal-monthly-val">0</b>만원</span>
+                <span class="gap-tag" id="gap-tag">부족분 0만원</span>
+              </div>
+            </div>
+
+            <div class="tips-grid" id="tips-grid"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- ==================== TAB 2 ==================== -->
+    <main id="tab2" class="tab-panel">
+      <div class="tab2-grid">
+        <section class="card chart-card">
+          <div class="chart-header">
+            <div>
+              <span class="pill-badge green">2022–2072 장기 추계</span>
+              <h2>인구구조 × 국민연금 재정 상관관계</h2>
+            </div>
+            <div class="chart-mode-btns">
+              <button class="mode-btn active" data-mode="dep">노년부양비 vs 연금기금</button>
+              <button class="mode-btn" data-mode="pop">생산·고령인구 vs 연금기금</button>
+            </div>
+          </div>
+
+          <div class="correlation-strip" id="correlation-strip">
+            <span>📌 상관계수 (노년부양비 ↔ 연금재정수지): <strong id="corr-val">-0.94</strong></span>
+            <span class="milestone-pill">🏔️ 2041년 기금 정점 (1,755조)</span>
+            <span class="milestone-pill warn">⚠️ 2055년 기금 소진 예상</span>
+          </div>
+
+          <div class="chart-wrapper">
+            <canvas id="demographicChart"></canvas>
+          </div>
+
+          <div class="highlights-row" id="highlights-row">
+            <div class="mini-stat">
+              <span>2026 노년부양비</span>
+              <strong id="hl-dep-2026">31.3명</strong>
+            </div>
+            <div class="mini-stat">
+              <span>2050 노년부양비</span>
+              <strong id="hl-dep-2050">77.3명</strong>
+            </div>
+            <div class="mini-stat warn">
+              <span>2072 노년부양비</span>
+              <strong id="hl-dep-2072">104.2명</strong>
+            </div>
+            <div class="mini-stat">
+              <span>생산연령인구 변화</span>
+              <strong id="hl-work-diff">3,549만 → 1,658만</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="card chat-card">
+          <div class="chat-header">
+            <div class="bot-avatar">🌿</div>
+            <div>
+              <h2>새싹 AI 데이터 챗봇</h2>
+              <p>KOSIS 실제 통계와 국민연금 추계를 바탕으로 답해드려요</p>
+            </div>
+          </div>
+
+          <div class="chat-messages" id="chat-messages">
+            <div class="msg bot">
+              <div class="msg-bubble">
+                안녕하세요! 🌱 왼쪽 그래프를 보면서 궁금한 점이 생기셨나요?<br />
+                아래 <strong>추천 질문 버튼</strong>을 누르거나 직접 질문을 입력해 보세요!
+              </div>
+            </div>
+          </div>
+
+          <div class="quick-prompts" id="quick-prompts">
+            <button class="chip-btn" data-q="2050년 노년부양비는 몇 명이나 되나요?">👴 2050년 노년부양비는?</button>
+            <button class="chip-btn" data-q="국민연금 기금은 언제 소진되나요?">🏦 기금 소진 시점은?</button>
+            <button class="chip-btn" data-q="생산연령인구는 얼마나 줄어드나요?">📉 생산연령인구 변화</button>
+            <button class="chip-btn" data-q="부양비 급증 시대에 노후 준비는 어떻게 할까요?">💡 노후 대비 전략</button>
+          </div>
+
+          <div class="chat-input-area">
+            <div class="autocomplete-list" id="autocomplete-list" hidden></div>
+            <form id="chat-form" class="chat-form">
+              <input
+                type="text"
+                id="chat-input"
+                placeholder="예: 2072년 노년부양비는 얼마인가요?"
+                autocomplete="off"
+              />
+              <button type="submit" class="send-btn" id="send-btn">전송</button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
