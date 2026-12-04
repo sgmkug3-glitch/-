@@ -300,6 +300,27 @@
 
             <p class="rx-summary" id="rx-summary">계산 중입니다...</p>
 
+            <div class="timing-selector-box" id="timing-selector-box">
+              <div class="timing-head">
+                <span>⏱️ 국민연금 수령 시기 선택</span>
+                <span class="timing-sub">클릭 시 예상 소득 막대가 즉시 움직여요</span>
+              </div>
+              <div class="timing-btns" role="group" aria-label="국민연금 수령 시기 선택">
+                <button type="button" class="timing-btn early" data-timing="early">
+                  60세 조기수령 <b>(-30%)</b>
+                </button>
+                <button type="button" class="timing-btn active" data-timing="normal">
+                  65세 정상수령 <b>(±0%)</b>
+                </button>
+                <button type="button" class="timing-btn deferred" data-timing="deferred">
+                  70세 연기수령 <b>(+36%)</b>
+                </button>
+              </div>
+              <p class="timing-note" id="timing-note">
+                1년 늦출 때마다 연 7.2%씩 평생 수령액이 늘어납니다.
+              </p>
+            </div>
+
             <div class="income-meter">
               <div class="meter-labels">
                 <span>예상 월 노후소득: <strong id="total-monthly-val">0</strong>만원</span>

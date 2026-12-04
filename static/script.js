@@ -19,11 +19,13 @@ let demoChart = null;
 let currentChartMode = "dep";
 let calcTimer = null;
 let shockScenario = false;
+let receiptTiming = "normal";
 
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
   initSliders();
   initScenarioToggle();
+  initTimingSelector();
   initChatbot();
   runCalculation();
   loadDemographicData();
@@ -87,6 +89,17 @@ function initScenarioToggle() {
   });
 }
 
+function initTimingSelector() {
+  const buttons = document.querySelectorAll(".timing-btn");
+  buttons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      receiptTiming = btn.dataset.timing || "normal";
+      buttons.forEach((b) => b.classList.toggle("active", b === btn));
+      runCalculation();
+    });
+  });
+}
+
 async function runCalculation() {
   const payload = {
     age: Number(document.getElementById("input-age").value),
@@ -94,7 +107,8 @@ async function runCalculation() {
     monthly_saving: Number(document.getElementById("input-saving").value),
     desired_expense: Number(document.getElementById("input-expense").value),
     monthly_income: Number(document.getElementById("input-income").value),
-    shock_scenario: shockScenario
+    shock_scenario: shockScenario,
+    receipt_timing: receiptTiming
   };
 
   try {
@@ -159,7 +173,7 @@ function updateTab1UI(data) {
   if (inputs.shock_scenario) {
     scenarioBox.classList.add("is-shock");
     const baseVal = Math.round(pension.nps_baseline_monthly);
-    const shockVal = Math.round(pension.nps_monthly);
+    const shockVal = Math.round(pension.nps_shock_monthly);
     const diffVal = Math.abs(Math.round(pension.shock_diff));
     const extraSave = Math.round(pension.extra_saving_for_shock);
     scenarioNote.innerHTML =
@@ -168,6 +182,21 @@ function updateTab1UI(data) {
     scenarioBox.classList.remove("is-shock");
     scenarioNote.innerHTML =
       `현행 제도 유지 시 예상 국민연금: <strong>월 ${Math.round(pension.nps_baseline_monthly)}만원</strong> (개혁 시 월 ${Math.round(pension.nps_shock_monthly)}만원으로 감소 예상)`;
+  }
+
+  const timingNote = document.getElementById("timing-note");
+  const activeNps = Math.round(pension.nps_monthly);
+  const normalNps = Math.round(pension.nps_normal_active);
+  const tDiff = Math.round(pension.timing_diff);
+  if (inputs.receipt_timing === "early") {
+    timingNote.innerHTML =
+      `⏳ <strong>60세 조기수령(-30%)</strong> 선택: 정상(${normalNps}만원) 대비 <strong>월 ${tDiff}만원</strong> 줄어든 <strong>${activeNps}만원</strong>을 받습니다.`;
+  } else if (inputs.receipt_timing === "deferred") {
+    timingNote.innerHTML =
+      `🚀 <strong>70세 연기수령(+36%)</strong> 선택: 정상(${normalNps}만원) 대비 <strong>월 +${tDiff}만원</strong> 늘어난 <strong>${activeNps}만원</strong>을 평생 받습니다!`;
+  } else {
+    timingNote.innerHTML =
+      `✅ <strong>정상수령</strong> 기준 월 <strong>${activeNps}만원</strong>입니다. 1년 늦출 때마다 연 7.2%씩 평생 증액됩니다.`;
   }
 
   const gapTag = document.getElementById("gap-tag");

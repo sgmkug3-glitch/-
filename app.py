@@ -139,11 +139,19 @@ def fetch_nps_api_reference(monthly_income_manwon: float) -> Optional[Dict[str, 
     return None
 
 
+TIMING_MULTIPLIERS = {
+    "early": 0.70,     # 5년 조기수령: 연 6% × 5년 = -30%
+    "normal": 1.00,    # 정상수령
+    "deferred": 1.36,  # 5년 연기수령: 연 7.2% × 5년 = +36%
+}
+
+
 def calculate_nps_monthly(
     age: int,
     retire_age: int,
     monthly_income_manwon: float,
     shock_scenario: bool = False,
+    receipt_timing: str = "normal",
 ) -> float:
     """한국 국민연금 급여 산식 기반 예상 월 수령액(만원) 추정."""
     start_age = max(22, min(age, 27))
@@ -162,7 +170,8 @@ def calculate_nps_monthly(
         age_adj = 1.0 + (retire_age - 65) * 0.06
     age_adj = max(0.70, min(1.36, age_adj))
 
-    return round(max(25.0, base_pension * age_adj), 1)
+    timing_mult = TIMING_MULTIPLIERS.get(receipt_timing, 1.00)
+    return round(max(20.0, base_pension * age_adj * timing_mult), 1)
 
 
 def build_prescription(
@@ -270,6 +279,9 @@ def api_calculate():
     desired_expense = float(data.get("desired_expense", 250))
     monthly_income = float(data.get("monthly_income", 350))
     shock_scenario = bool(data.get("shock_scenario", False))
+    receipt_timing = str(data.get("receipt_timing", "normal")).strip().lower()
+    if receipt_timing not in TIMING_MULTIPLIERS:
+        receipt_timing = "normal"
 
     age = max(20, min(64, age))
     retire_age = max(age + 1, min(75, retire_age))
@@ -282,10 +294,14 @@ def api_calculate():
     current_kosis = KOSIS_DATA["by_year"][CURRENT_YEAR]
     retire_kosis = KOSIS_DATA["by_year"][retire_year]
 
-    nps_baseline = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=False)
-    nps_shock = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=True)
-    nps_monthly = nps_shock if shock_scenario else nps_baseline
+    nps_baseline = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=False, receipt_timing="normal")
+    nps_shock = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=True, receipt_timing="normal")
+    nps_normal_active = nps_shock if shock_scenario else nps_baseline
+    nps_monthly = calculate_nps_monthly(
+        age, retire_age, monthly_income, shock_scenario=shock_scenario, receipt_timing=receipt_timing
+    )
     shock_diff = round(nps_shock - nps_baseline, 1)
+    timing_diff = round(nps_monthly - nps_normal_active, 1)
 
     years_to_retire = max(1, retire_age - age)
     r_month = 0.045 / 12
@@ -337,6 +353,7 @@ def api_calculate():
                 "desired_expense": desired_expense,
                 "monthly_income": monthly_income,
                 "shock_scenario": shock_scenario,
+                "receipt_timing": receipt_timing,
             },
             "timeline": {
                 "current_year": CURRENT_YEAR,
@@ -351,7 +368,9 @@ def api_calculate():
                 "nps_monthly": nps_monthly,
                 "nps_baseline_monthly": nps_baseline,
                 "nps_shock_monthly": nps_shock,
+                "nps_normal_active": nps_normal_active,
                 "shock_diff": shock_diff,
+                "timing_diff": timing_diff,
                 "extra_saving_for_shock": extra_saving_for_shock,
                 "personal_monthly": personal_monthly,
                 "total_monthly": total_monthly,
