@@ -159,33 +159,43 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.22); backgr
   font-size: 13px; font-weight: 700; color: var(--forest); box-shadow: 0 4px 12px rgba(20, 83, 45, 0.08);
 }
 
-.characters-wrap { display: flex; justify-content: center; align-items: center; height: 195px; }
-.carry-svg { width: 250px; height: 195px; overflow: visible; }
-.youth-body, .elder-1, .elder-2 { transform-origin: center bottom; }
-.elder-2, .sweat-drops { opacity: 0; transition: opacity 0.35s ease; }
+.characters-wrap { display: flex; justify-content: center; align-items: center; height: 215px; }
+.carry-svg { width: 100%; max-width: 560px; height: 215px; overflow: visible; }
+.seesaw-group { transform-origin: 280px 146px; transition: transform 0.6s var(--bounce); }
+.youth-char, .elder-char { transition: opacity 0.35s ease, transform 0.35s ease; }
+.elder-2, .elder-3, .sweat-drops, .stage-sparkles { opacity: 0; transition: opacity 0.35s ease; }
 
-.burden-light .carry-svg { animation: happyBounce 1.4s ease-in-out infinite; }
-@keyframes happyBounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+/* 여유 단계: 균형 잡힌 시소 + 반짝임 */
+.burden-light .stage-sparkles { opacity: 1; animation: twinkle 1.8s ease-in-out infinite alternate; }
+.burden-light .seesaw-group { animation: seesawLight 2.4s ease-in-out infinite; }
+.burden-light .youth-1, .burden-light .elder-1 { animation: gentleBob 1.6s ease-in-out infinite; }
+@keyframes seesawLight { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+@keyframes gentleBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes twinkle { from { opacity: 0.45; transform: scale(0.95); } to { opacity: 1; transform: scale(1.06); } }
 
-.burden-moderate .carry-svg { animation: steadyWalk 1.6s ease-in-out infinite; }
-.burden-moderate .sweat-drops { opacity: 0.6; }
-@keyframes steadyWalk { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-4px) rotate(1.5deg); } }
+/* 보통 단계: 살짝 어르신 쪽으로 기울기 시작 */
+.burden-moderate .youth-3 { opacity: 0; }
+.burden-moderate .seesaw-group { animation: seesawModerate 2s ease-in-out infinite; }
+.burden-moderate .sweat-drops { opacity: 0.6; animation: sweatDrop 1.3s infinite; }
+@keyframes seesawModerate { 0%, 100% { transform: rotate(4deg); } 50% { transform: rotate(7deg); } }
 
-.burden-heavy .carry-svg { animation: heavyWobble 1.1s ease-in-out infinite; }
+/* 부담 단계: 어르신 2명, 시소가 크게 기울어짐 */
+.burden-heavy .youth-3 { opacity: 0; }
+.burden-heavy .youth-2 { opacity: 0.45; }
 .burden-heavy .elder-2 { opacity: 1; }
-.burden-heavy .sweat-drops { opacity: 1; animation: sweatDrop 0.9s infinite; }
-@keyframes heavyWobble { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(3px) rotate(2.5deg); } }
+.burden-heavy .seesaw-group { animation: seesawHeavy 1.4s ease-in-out infinite; }
+.burden-heavy .sweat-drops { opacity: 1; animation: sweatDrop 0.85s infinite; }
+@keyframes seesawHeavy { 0%, 100% { transform: rotate(9deg); } 50% { transform: rotate(12.5deg); } }
 
-.burden-extreme .carry-svg { animation: extremeShake 0.45s ease-in-out infinite; }
-.burden-extreme .elder-2 { opacity: 1; }
+/* 심각(초고령) 단계: 청년 1명이 어르신 3명을 지탱하며 크게 흔들림 */
+.burden-extreme .youth-2, .burden-extreme .youth-3 { opacity: 0; }
+.burden-extreme .elder-2, .burden-extreme .elder-3 { opacity: 1; }
+.burden-extreme .seesaw-group { animation: seesawExtreme 0.6s ease-in-out infinite; }
+.burden-extreme .youth-1 { animation: strainShake 0.4s ease-in-out infinite; }
 .burden-extreme .sweat-drops { opacity: 1; animation: sweatDrop 0.55s infinite; }
-@keyframes extremeShake {
-  0%, 100% { transform: translate(0, 0) rotate(-2.5deg); }
-  25% { transform: translate(-2px, 2px) rotate(2deg); }
-  50% { transform: translate(2px, 3px) rotate(-1.5deg); }
-  75% { transform: translate(-1px, 1px) rotate(2.5deg); }
-}
-@keyframes sweatDrop { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(10px); opacity: 0.2; } }
+@keyframes seesawExtreme { 0%, 100% { transform: rotate(13deg); } 50% { transform: rotate(16deg); } }
+@keyframes strainShake { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-1.5px, 1.5px); } }
+@keyframes sweatDrop { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(12px); opacity: 0.15; } }
 
 .dep-compare-bar {
   display: flex; align-items: center; justify-content: center; gap: 14px;
