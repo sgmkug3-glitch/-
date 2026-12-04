@@ -348,14 +348,23 @@ function initChatbot() {
   });
 }
 
+const chatHistory = [];
+
+function formatChatHtml(text) {
+  const escaped = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped
+    .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`(.*?)`/g, "<code>$1</code>");
+}
+
 function appendMessage(role, text) {
   const box = document.getElementById("chat-messages");
   const wrapper = document.createElement("div");
   wrapper.className = `msg ${role}`;
-  const formatted = text
-    .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`(.*?)`/g, "<code>$1</code>");
-  wrapper.innerHTML = `<div class="msg-bubble">${formatted}</div>`;
+  wrapper.innerHTML = `<div class="msg-bubble">${formatChatHtml(text)}</div>`;
   box.appendChild(wrapper);
   box.scrollTop = box.scrollHeight;
   return wrapper;
@@ -363,17 +372,22 @@ function appendMessage(role, text) {
 
 async function sendChatQuestion(question) {
   appendMessage("user", question);
-  const loadingEl = appendMessage("bot", "데이터를 살펴보고 있어요... 🌱");
+  const loadingEl = appendMessage("bot", "답변을 준비하고 있어요... 🌱");
 
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question })
+      body: JSON.stringify({ question, history: chatHistory.slice(-6) })
     });
     const data = await res.json();
     loadingEl.remove();
-    appendMessage("bot", data.answer || "답변을 가져오지 못했어요.");
+    const answer = data.answer || "답변을 가져오지 못했어요.";
+    appendMessage("bot", answer);
+    if (data.answer) {
+      chatHistory.push({ role: "user", content: question });
+      chatHistory.push({ role: "assistant", content: answer });
+    }
   } catch (err) {
     loadingEl.remove();
     appendMessage("bot", "일시적인 통신 오류가 발생했어요. 다시 시도해 주세요!");

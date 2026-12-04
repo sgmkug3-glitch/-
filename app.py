@@ -14,12 +14,12 @@ try:
 except ImportError:
     genai = None
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-BASE_DIR = Path(__file__).resolve().parent
 DATA_FILE = BASE_DIR / "data" / "주요_인구지표_성비_인구성장률_인구구조_부양비_등____전국_20261201162830_2.xlsx"
 
 app = Flask(__name__)
@@ -372,14 +372,37 @@ def api_demographic_data():
 
 
 def _fallback_chat_response(question: str) -> str:
-    """GEMINI_API_KEY가 없을 때 실제 KOSIS 수치를 기반으로 친절하게 답변."""
-    q = question.lower()
+    """GEMINI_API_KEY가 없거나 API 호출이 실패할 때 질문 유형별로 정확하게 답변."""
+    q = question.lower().replace(" ", "")
     d26 = KOSIS_DATA["by_year"][2026]
     d41 = KOSIS_DATA["by_year"][2041]
     d55 = KOSIS_DATA["by_year"][2055]
     d72 = KOSIS_DATA["by_year"][2072]
 
-    if "부양비" in q or "어르신" in q or "청년" in q or "몇 명" in q:
+    if any(k in q for k in ("국민연금이뭐", "국민연금이란", "국민연금뭐", "연금이뭐", "왜내", "의무가입")):
+        return (
+            "🏦 **국민연금**은 국가가 운영하는 대표적인 **공적 사회보험 제도**입니다.\n\n"
+            "- **핵심 목적:** 소득이 있을 때 매달 보험료를 납부했다가, 나이가 들어 은퇴하거나 장애·사망 등 소득 활동이 어려워졌을 때 매달 연금을 받아 기본적인 생활을 유지하도록 돕습니다.\n"
+            "- **가입 대상:** 만 18세 이상 60세 미만 대한민국 국민은 원칙적으로 가입 대상이며, 직장가입자(회사와 근로자가 절반씩 부담)와 지역가입자로 나뉩니다.\n"
+            "- **장점:** 물가상승률에 맞춰 연금액이 매년 조정되고, 사망 시까지 평생 지급됩니다.\n\n"
+            "💡 최소 가입기간(10년)을 채우면 노령연금을 받을 수 있고, 탭 1 계산기에서 예상 수령액을 시뮬레이션해 볼 수 있어요!"
+        )
+    if any(k in q for k in ("몇살", "수령나이", "수급연령", "언제받", "조기수령", "연기연금", "추납")):
+        return (
+            "📅 **국민연금 수령 나이 및 활용 전략**\n\n"
+            "- **수령 시작 나이:** 출생연도에 따라 만 60세~65세로 다르며, **1969년 이후 출생자는 만 65세**부터 받습니다.\n"
+            "- **최소 가입기간:** 10년(120개월) 이상 납부해야 매달 노령연금을 받을 수 있습니다.\n"
+            "- **조기노령연금 vs 연기연금:** 최대 5년 일찍 받으면 연 6%씩 감액되고, 최대 5년 늦춰 받으면 연 7.2%씩 증액됩니다.\n"
+            "- **추납(추후납부):** 과거 소득이 없어 내지 못한 기간을 나중에 채워 가입기간과 수령액을 늘릴 수 있습니다."
+        )
+    if any(k in q for k in ("irp", "연금저축", "isa", "세액공제", "개인연금", "노후준비")):
+        return (
+            "💰 **개인연금(연금저축·IRP) 활용 핵심**\n\n"
+            "- **세액공제 혜택:** 연금저축(연 최대 600만 원)과 IRP를 합산해 **연 최대 900만 원**까지 세액공제(총급여에 따라 13.2%~16.5%)를 받을 수 있습니다.\n"
+            "- **국민연금과의 역할 분담:** 국민연금이 기본 생활비(물가 연동·평생 지급)를 담당한다면, 연금저축·IRP는 **부족한 노후 생활비를 채우는 2층·3층 연금** 역할을 합니다.\n\n"
+            "💡 탭 1 시뮬레이터에서 월 적립액과 기대수익률을 조절해 복리 효과를 확인해 보세요!"
+        )
+    if any(k in q for k in ("부양비", "어르신", "청년", "몇명")):
         return (
             f"📊 **통계청(KOSIS) 장래인구추계**에 따르면 노년부양비(생산연령인구 100명당 65세 이상 인구)는 가파르게 상승해요.\n\n"
             f"- **2026년:** `{d26['old_age_dependency']}명` (청년 약 3.2명이 어르신 1명 부양)\n"
@@ -388,14 +411,14 @@ def _fallback_chat_response(question: str) -> str:
             f"- **2072년:** `{d72['old_age_dependency']}명` (청년 1명보다 어르신이 더 많아짐!)\n\n"
             "💡 이 때문에 미래 세대의 부양 부담을 덜려면 개인연금(연금저축·IRP)을 통한 **스스로 노후 준비**가 꼭 필요해요."
         )
-    if "소진" in q or "고갈" in q or "기금" in q or "재정" in q or "받" in q:
+    if any(k in q for k in ("소진", "고갈", "기금", "재정")):
         return (
             "🏦 **국민연금 기금 추이**를 보면 2041년경 약 **1,755조원**으로 정점을 찍은 뒤, "
             "생산연령인구 감소(2026년 3,549만명 → 2055년 2,188만명)와 수급자 급증으로 **2055년경 기금이 소진**될 것으로 추계됩니다.\n\n"
             "하지만 기금이 소진되더라도 국민연금 제도 자체가 사라지는 것은 아니며, **부과방식(당해 연도 보험료+국고 지원)**으로 전환되어 연금은 지급됩니다. "
             "다만 미래 세대의 보험료 부담이 커지므로, 개인적으로 **연금저축·ISA·배당 자산**을 함께 키우는 전략이 안전해요!"
         )
-    if "생산" in q or "인구" in q or "고령" in q or "비중" in q:
+    if any(k in q for k in ("생산", "인구", "고령", "비중")):
         return (
             f"👥 **대한민국 인구구조 변화 (KOSIS 데이터)**\n\n"
             f"- **생산연령인구(15~64세):** 2026년 `{d26['pop_15_64']/10000:,.0f}만명({d26['ratio_15_64']}%)` → "
@@ -405,12 +428,33 @@ def _fallback_chat_response(question: str) -> str:
             f"중위연령 역시 2026년 `{d26['median_age']}세`에서 2072년 `{d72['median_age']}세`로 높아집니다."
         )
     return (
-        f"🌱 좋은 질문이에요! 현재 KOSIS 추계 기준으로 **2026년 노년부양비는 {d26['old_age_dependency']}명**, "
-        f"**2055년(국민연금 기금 소진 예상 시점)에는 {d55['old_age_dependency']}명**, "
-        f"**2072년에는 {d72['old_age_dependency']}명**까지 올라갑니다.\n\n"
-        "노후 자금 준비는 **1) 국민연금 가입기간 확보(추납·연기연금 활용)**, "
-        "**2) 연금저축/IRP 세액공제 최대화**, **3) 인플레이션을 이기는 장기 복리 투자** 3박자를 맞추는 것이 가장 효과적입니다. "
-        "탭 1 계산기에서 내 나이와 월 적금액을 조절하며 시뮬레이션해 보세요!"
+        "🌱 국민연금이나 노후 준비에 대해 궁금한 점을 좀 더 구체적으로 물어봐 주세요!\n\n"
+        "예를 들어 이런 질문을 도와드릴 수 있어요:\n"
+        "- **기초 개념:** \"국민연금이 뭐야?\", \"몇 살부터 받을 수 있어?\"\n"
+        "- **재정·인구:** \"기금이 소진되면 못 받나요?\", \"노년부양비가 어떻게 변해?\"\n"
+        "- **노후 전략:** \"연금저축이랑 IRP 차이가 뭐야?\", \"추납이나 연기연금이 유리해?\""
+    )
+
+
+def _build_chat_system_instruction() -> str:
+    d26 = KOSIS_DATA["by_year"][2026]
+    d50 = KOSIS_DATA["by_year"][2050]
+    d72 = KOSIS_DATA["by_year"][2072]
+    return (
+        "너는 친절하고 정확하며 이해하기 쉽게 설명하는 대한민국 국민연금·노후재무·인구구조 전문 AI 어드바이저야.\n\n"
+        "[답변 원칙]\n"
+        "1. 사용자의 질문 의도에 직접적으로 답해라. '국민연금이 뭐야?' 같은 기초 개념 질문에는 핵심 정의, 가입 대상, 장단점 등 기초부터 명확하고 쉽게 설명해라.\n"
+        "2. 질문과 관련이 있을 때만 아래 통계청(KOSIS) 장래인구추계 및 재정추계 수치를 자연스럽게 근거로 인용해라. 기초 제도 설명 등 통계가 불필요한 질문에는 억지로 인구 수치를 끼워 넣지 마라.\n"
+        "3. 가독성을 위해 핵심 요약 -> 구체적 설명(불릿 포인트, **중요 키워드** 강조) -> 실용적인 한 줄 팁 순서로 정리해라.\n"
+        "4. 개인별 정확한 예상 수령액이나 가입 이력 조회가 필요한 경우에는 국민연금공단(1355) 또는 이 앱의 '탭 1 연금 계산기' 활용을 안내해라.\n\n"
+        "[참고용 통계 데이터 (통계청 KOSIS 장래인구추계 & 제5차 국민연금 재정계산)]\n"
+        f"- 2026년: 총인구 {d26['total_pop']:,.0f}명, 15~64세 {d26['pop_15_64']:,.0f}명({d26['ratio_15_64']}%), "
+        f"65세 이상 {d26['pop_65_plus']:,.0f}명({d26['ratio_65_plus']}%), 노년부양비 {d26['old_age_dependency']}명\n"
+        f"- 2050년: 15~64세 {d50['pop_15_64']:,.0f}명({d50['ratio_15_64']}%), "
+        f"65세 이상 {d50['pop_65_plus']:,.0f}명({d50['ratio_65_plus']}%), 노년부양비 {d50['old_age_dependency']}명\n"
+        f"- 2072년: 15~64세 {d72['pop_15_64']:,.0f}명({d72['ratio_15_64']}%), "
+        f"65세 이상 {d72['pop_65_plus']:,.0f}명({d72['ratio_65_plus']}%), 노년부양비 {d72['old_age_dependency']}명\n"
+        "- 국민연금 재정추계: 2041년 기금 정점 약 1,755조원, 2055년 기금 소진 예상(소진 후에도 부과방식으로 지급 유지)."
     )
 
 
@@ -418,32 +462,33 @@ def _fallback_chat_response(question: str) -> str:
 def api_chat():
     data = request.get_json(silent=True) or {}
     question = str(data.get("question", "")).strip()
+    history = data.get("history") or []
     if not question:
         return jsonify({"error": "질문을 입력해 주세요."}), 400
 
     if genai is not None and _is_valid_key(GEMINI_API_KEY):
+        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
         try:
             genai.configure(api_key=GEMINI_API_KEY)
-            model = genai.GenerativeModel("gemini-2.5-flash")
-            d26 = KOSIS_DATA["by_year"][2026]
-            d50 = KOSIS_DATA["by_year"][2050]
-            d72 = KOSIS_DATA["by_year"][2072]
-            prompt = (
-                "너는 친근하고 감각적인 대한민국 노후재무·국민연금 AI 어드바이저야. "
-                "아래 실제 통계청(KOSIS) 장래인구추계 데이터를 바탕으로 한국어로 간결하고 따뜻하게 답변해줘.\n"
-                f"- 2026년: 총인구 {d26['total_pop']:,.0f}명, 15~64세 {d26['pop_15_64']:,.0f}명({d26['ratio_15_64']}%), "
-                f"65세이상 {d26['pop_65_plus']:,.0f}명({d26['ratio_65_plus']}%), 노년부양비 {d26['old_age_dependency']}명\n"
-                f"- 2050년: 15~64세 {d50['pop_15_64']:,.0f}명({d50['ratio_15_64']}%), "
-                f"65세이상 {d50['pop_65_plus']:,.0f}명({d50['ratio_65_plus']}%), 노년부양비 {d50['old_age_dependency']}명\n"
-                f"- 2072년: 15~64세 {d72['pop_15_64']:,.0f}명({d72['ratio_15_64']}%), "
-                f"65세이상 {d72['pop_65_plus']:,.0f}명({d72['ratio_65_plus']}%), 노년부양비 {d72['old_age_dependency']}명\n"
-                "- 국민연금 재정추계: 2041년 기금 정점 약 1,755조원, 2055년 기금 소진 예상.\n\n"
-                f"사용자 질문: {question}"
+            model = genai.GenerativeModel(
+                model_name,
+                system_instruction=_build_chat_system_instruction(),
             )
-            resp = model.generate_content(prompt)
-            return jsonify({"answer": resp.text, "mode": "gemini"})
+            contents = []
+            for turn in history[-6:]:
+                if not isinstance(turn, dict):
+                    continue
+                role = "model" if turn.get("role") == "assistant" else "user"
+                text = str(turn.get("content", "")).strip()
+                if text:
+                    contents.append({"role": role, "parts": [text]})
+            contents.append({"role": "user", "parts": [question]})
+
+            resp = model.generate_content(contents)
+            if resp and getattr(resp, "text", None):
+                return jsonify({"answer": resp.text.strip(), "mode": "gemini", "model": model_name})
         except Exception as exc:
-            logger.warning("Gemini API 호출 실패, 데이터 기반 폴백 사용: %s", exc)
+            logger.warning("Gemini API 호출 실패(%s), 데이터 기반 폴백 사용: %s", model_name, exc)
 
     return jsonify({"answer": _fallback_chat_response(question), "mode": "data_smart"})
 
