@@ -1,6 +1,17 @@
+# 환경변수 (API Key 보안)
 .env
+
+# Python 가상환경 및 캐시
 venv/
-.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+
+# OS / 에디터 임시 파일
 .DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 디자인 참고 이미지
+design_ref/

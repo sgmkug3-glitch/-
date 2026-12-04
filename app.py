@@ -1,630 +1,1096 @@
-import os
-import math
+import json
 import logging
-from pathlib import Path
-from typing import Dict, Any, List, Optional
+import os
+import re
+import time
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
-import pandas as pd
-import requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
+import requests
 
-try:
-    import google.generativeai as genai
-except ImportError:
-    genai = None
+import config
+import life_calc
+import paygo_calc
+import pension_calc
+import population_calc
+import returns_calc
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(os.path.join(config.BASE_DIR, ".env"))
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
 logger = logging.getLogger(__name__)
 
-DATA_FILE = BASE_DIR / "data" / "주요_인구지표_성비_인구성장률_인구구조_부양비_등____전국_20261201162830_2.xlsx"
-
-app = Flask(__name__)
-
-NPS_API_KEY = os.getenv("NPS_API_KEY", "").strip()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-
-CURRENT_YEAR = 2026
+app = Flask(
+    __name__,
+    template_folder=os.path.join(config.BASE_DIR, "templates"),
+    static_folder=os.path.join(config.BASE_DIR, "static"),
+)
 
 
-def _is_valid_key(val: str) -> bool:
-    return bool(val) and not val.startswith("your_")
+class VercelPathMiddleware:
+    """Vercel Serverless rewrite 환경에서 원래 요청 경로(PATH_INFO)를 복원하는 WSGI 미들웨어."""
+
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        # 1) vercel.json rewrite (?__path=/$1) 로 전달된 원래 경로 복원
+        qs = environ.get("QUERY_STRING", "")
+        if qs:
+            pairs = parse_qsl(qs, keep_blank_values=True)
+            restored_path = None
+            remaining = []
+            for k, v in pairs:
+                if k == "__path" and restored_path is None:
+                    restored_path = v
+                else:
+                    remaining.append((k, v))
+            if restored_path is not None:
+                environ["PATH_INFO"] = restored_path if restored_path.startswith("/") else f"/{restored_path}"
+                environ["QUERY_STRING"] = urlencode(remaining)
+                return self.wsgi_app(environ, start_response)
+
+        # 2) 프록시/리라이트 헤더가 있는 경우 원래 경로 복원
+        for header in (
+            "HTTP_X_FORWARDED_URI",
+            "HTTP_X_MATCHED_PATH",
+            "HTTP_X_REWRITE_URL",
+            "HTTP_X_ORIGINAL_URL",
+            "RAW_URI",
+            "REQUEST_URI",
+            "HTTP_X_VERCEL_FORWARDED_URL",
+        ):
+            raw = environ.get(header)
+            if raw:
+                parsed = urlsplit(raw).path if "://" in raw else raw.split("?")[0]
+                if parsed and parsed not in ("/api/index.py", "/api/index"):
+                    environ["PATH_INFO"] = parsed
+                    break
+        return self.wsgi_app(environ, start_response)
 
 
-def load_kosis_data() -> Dict[str, Any]:
-    """KOSIS 인구지표 엑셀 파일을 파싱해 연도별 시계열 딕셔너리로 반환."""
-    if not DATA_FILE.exists():
-        raise FileNotFoundError(f"KOSIS 데이터 파일을 찾을 수 없습니다: {DATA_FILE}")
-
-    df = pd.read_excel(DATA_FILE, sheet_name=0, header=0)
-    year_cols = [str(c) for c in df.columns if str(c).isdigit()]
-    years = [int(y) for y in year_cols]
-
-    indicator_map = {
-        "총인구(명)": "total_pop",
-        "인구(명): 0-14세": "pop_0_14",
-        "인구(명): 15-64세": "pop_15_64",
-        "인구(명): 65세 이상": "pop_65_plus",
-        "- 구성비(%): 0-14세": "ratio_0_14",
-        "- 구성비(%): 15-64세": "ratio_15_64",
-        "- 구성비(%): 65세 이상": "ratio_65_plus",
-        "총부양비": "total_dependency",
-        "유소년부양비": "youth_dependency",
-        "노년부양비": "old_age_dependency",
-        "노령화지수": "aging_index",
-        "중위연령(세)": "median_age",
-    }
-
-    series: Dict[str, List[float]] = {}
-    for _, row in df.iterrows():
-        label = str(row.iloc[1]).strip()
-        if label in indicator_map:
-            key = indicator_map[label]
-            vals = [round(float(row[str(y)]), 2) for y in years]
-            series[key] = vals
-
-    # 제5차 국민연금 재정계산(2023 공표) 기반 2022~2072 추계 보간 데이터 (단위: 조원)
-    nps_fund_trillion = []
-    nps_balance_trillion = []
-    for y in years:
-        if y <= 2025:
-            fund = 890 + (y - 2022) * 95
-            bal = 35 + (y - 2022) * 4
-        elif y <= 2041:
-            t = (y - 2025) / (2041 - 2025)
-            fund = 1175 + 580 * math.sin(t * math.pi / 2)
-            bal = 47 * (1 - t) - 5 * t
-        elif y <= 2055:
-            t = (y - 2041) / (2055 - 2041)
-            fund = max(0.0, 1755 * (1 - t ** 1.35))
-            bal = -10 - 160 * t
-        else:
-            fund = 0.0
-            bal = -170 - (y - 2055) * 8.5
-
-        nps_fund_trillion.append(round(fund, 1))
-        nps_balance_trillion.append(round(bal, 1))
-
-    by_year = {}
-    for i, y in enumerate(years):
-        by_year[y] = {
-            "year": y,
-            "total_pop": series["total_pop"][i],
-            "pop_15_64": series["pop_15_64"][i],
-            "pop_65_plus": series["pop_65_plus"][i],
-            "ratio_15_64": series["ratio_15_64"][i],
-            "ratio_65_plus": series["ratio_65_plus"][i],
-            "old_age_dependency": series["old_age_dependency"][i],
-            "total_dependency": series["total_dependency"][i],
-            "aging_index": series["aging_index"][i],
-            "median_age": series["median_age"][i],
-            "nps_fund_trillion": nps_fund_trillion[i],
-            "nps_balance_trillion": nps_balance_trillion[i],
-        }
-
-    return {
-        "years": years,
-        "series": {
-            **series,
-            "nps_fund_trillion": nps_fund_trillion,
-            "nps_balance_trillion": nps_balance_trillion,
-        },
-        "by_year": by_year,
-    }
+app.wsgi_app = VercelPathMiddleware(app.wsgi_app)
 
 
-KOSIS_DATA = load_kosis_data()
+@app.errorhandler(404)
+def handle_404(_err):
+    """404 응답을 JSON으로 반환한다."""
+    return jsonify({"error": "not found"}), 404
 
 
-def fetch_nps_api_reference(monthly_income_manwon: float) -> Optional[Dict[str, Any]]:
-    """공공데이터포털 국민연금 API 연동 시도 (키가 유효할 때만 호출)."""
-    if not _is_valid_key(NPS_API_KEY):
-        return None
+def _warmup_data_caches() -> None:
+    """서버 시작 시 data/ 폴더의 엑셀·CSV 파일을 한 번만 읽어 메모리에 캐시한다."""
     try:
-        url = "https://apis.data.go.kr/B552015/NpsBplcInfoInqireService/getBassInfoSearch"
-        params = {
-            "serviceKey": NPS_API_KEY,
-            "pageNo": 1,
-            "numOfRows": 1,
-            "dataType": "JSON",
-        }
-        resp = requests.get(url, params=params, timeout=3)
-        if resp.status_code == 200:
-            return {"source": "data.go.kr", "status": "connected"}
+        population_calc._load_population_df()
+        paygo_calc._load_reform_projection()
+        paygo_calc.get_reform_projection("13_43")
+        paygo_calc.get_reform_projection("9_40")
+        returns_calc.get_asset_returns()
+        logger.info("[INIT] 데이터 파일 메모리 캐시 워밍업 완료")
     except Exception as exc:
-        logger.warning("국민연금 API 조회 실패 (시뮬레이션 모델로 대체): %s", exc)
-    return None
+        logger.warning("[INIT] 데이터 캐시 워밍업 중 오류(요청 시 재시도): %s", exc)
 
 
-TIMING_MULTIPLIERS = {
-    "early": 0.70,     # 5년 조기수령: 연 6% × 5년 = -30%
-    "normal": 1.00,    # 정상수령
-    "deferred": 1.36,  # 5년 연기수령: 연 7.2% × 5년 = +36%
-}
+_warmup_data_caches()
 
 
-def calculate_nps_monthly(
-    age: int,
-    retire_age: int,
-    monthly_income_manwon: float,
-    shock_scenario: bool = False,
-    receipt_timing: str = "normal",
-) -> float:
-    """한국 국민연금 급여 산식 기반 예상 월 수령액(만원) 추정."""
-    start_age = max(22, min(age, 27))
-    contribution_years = max(10, min(40, retire_age - start_age))
-
-    a_val = 298.0
-    b_val = min(max(monthly_income_manwon, 100.0), 617.0)
-
-    replacement_factor = 0.365 if shock_scenario else 0.415
-    base_pension = 1.2 * (a_val + b_val) * 0.5 * replacement_factor * (contribution_years / 40.0)
-
-    if shock_scenario:
-        # 인구위기 반영: 수급 개시 연령 68세 연장 및 조기수령 감액 반영
-        age_adj = 1.0 + (retire_age - 68) * 0.025
-    else:
-        age_adj = 1.0 + (retire_age - 65) * 0.06
-    age_adj = max(0.70, min(1.36, age_adj))
-
-    timing_mult = TIMING_MULTIPLIERS.get(receipt_timing, 1.00)
-    return round(max(20.0, base_pension * age_adj * timing_mult), 1)
-
-
-def build_prescription(
-    age: int,
-    retire_age: int,
-    monthly_saving: float,
-    desired_expense: float,
-    nps_monthly: float,
-    personal_monthly: float,
-    total_monthly: float,
-    retire_dep: float,
-    retire_year: int,
-) -> Dict[str, Any]:
-    """사용자 맞춤 노후 처방전 생성."""
-    gap = round(total_monthly - desired_expense, 1)
-    achievement = round(min(150.0, (total_monthly / max(desired_expense, 1.0)) * 100), 1)
-
-    if retire_dep < 45:
-        burden_level = "light"
-        burden_label = "여유로운 새싹기"
-    elif retire_dep < 70:
-        burden_level = "moderate"
-        burden_label = "묵직한 성장기"
-    elif retire_dep < 95:
-        burden_level = "heavy"
-        burden_label = "고부담 주의보"
-    else:
-        burden_level = "extreme"
-        burden_label = "초고부담 경보"
-
-    workers_per_elder = round(100.0 / max(retire_dep, 1.0), 2)
-
-    years_to_retire = max(1, retire_age - age)
-    r_month = 0.045 / 12
-    months_save = years_to_retire * 12
-    fv_factor = ((1 + r_month) ** months_save - 1) / r_month
-    if gap < 0:
-        needed_lump_sum = abs(gap) * 210.0
-        extra_monthly_needed = round(needed_lump_sum / max(fv_factor, 1.0), 1)
-        status_badge = "처방 필요" if achievement >= 70 else "긴급 보완"
-        summary = (
-            f"{retire_year}년 은퇴 시 노년부양비는 {retire_dep:.1f}명(청년 {workers_per_elder}명이 어르신 1명 부양)으로 "
-            f"공적연금만으로는 월 {abs(gap):,.0f}만원이 부족해요."
-        )
-    else:
-        extra_monthly_needed = 0.0
-        status_badge = "탄탄한 노후"
-        summary = (
-            f"축하해요! {retire_year}년 노년부양비 {retire_dep:.1f}명 시대에도 "
-            f"목표 생활비보다 월 {gap:,.0f}만원 여유 있는 노후가 예상됩니다."
-        )
-
-    tips = [
-        {
-            "icon": "sprout",
-            "title": "월 적금액 리밸런싱",
-            "desc": (
-                f"매달 {extra_monthly_needed:,.0f}만원을 연금저축·IRP에 추가 납입하면 목표 생활비 100%를 채울 수 있어요."
-                if gap < 0
-                else f"현재 월 {monthly_saving:,.0f}만원 적립 페이스가 아주 훌륭해요! 세액공제 한도(연 900만원)를 우선 채워보세요."
-            ),
-        },
-        {
-            "icon": "tree",
-            "title": "국민연금 수령 전략",
-            "desc": (
-                f"은퇴 시점({retire_year}년) 국민연금 예상액은 월 {nps_monthly:,.0f}만원입니다. "
-                "수령 시기를 1년 늦출 때마다 연금액이 연 7.2%씩 늘어나 물가 방어에 유리해요."
-            ),
-        },
-        {
-            "icon": "coin",
-            "title": "인구구조 변화 대비",
-            "desc": (
-                f"2026년 노년부양비 {KOSIS_DATA['by_year'][2026]['old_age_dependency']}명 → "
-                f"{retire_year}년 {retire_dep:.1f}명으로 급증하므로, 개인 자산의 배당·인컴 비중을 점진적으로 높이세요."
-            ),
-        },
-    ]
-
-    return {
-        "gap_monthly": gap,
-        "achievement_rate": achievement,
-        "burden_level": burden_level,
-        "burden_label": burden_label,
-        "workers_per_elder": workers_per_elder,
-        "extra_monthly_needed": extra_monthly_needed,
-        "status_badge": status_badge,
-        "summary": summary,
-        "tips": tips,
-    }
-
-
-@app.route("/")
+@app.route("/", methods=["GET"])
 def index():
+    """메인 페이지(index.html)를 렌더링한다."""
+    logger.info("[REQUEST] GET /")
     return render_template("index.html")
 
 
-@app.route("/api/calculate", methods=["POST"])
-def api_calculate():
-    data = request.get_json(silent=True) or {}
-    age = int(data.get("age", 32))
-    retire_age = int(data.get("retire_age", 65))
-    monthly_saving = float(data.get("monthly_saving", 50))
-    desired_expense = float(data.get("desired_expense", 250))
-    monthly_income = float(data.get("monthly_income", 350))
-    shock_scenario = bool(data.get("shock_scenario", False))
-    receipt_timing = str(data.get("receipt_timing", "normal")).strip().lower()
-    if receipt_timing not in TIMING_MULTIPLIERS:
-        receipt_timing = "normal"
-
-    age = max(20, min(64, age))
-    retire_age = max(age + 1, min(75, retire_age))
-    monthly_saving = max(0.0, min(1000.0, monthly_saving))
-    desired_expense = max(50.0, min(1000.0, desired_expense))
-
-    nps_api_info = fetch_nps_api_reference(monthly_income)
-
-    retire_year = min(2072, max(2026, CURRENT_YEAR + (retire_age - age)))
-    current_kosis = KOSIS_DATA["by_year"][CURRENT_YEAR]
-    retire_kosis = KOSIS_DATA["by_year"][retire_year]
-
-    nps_baseline = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=False, receipt_timing="normal")
-    nps_shock = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=True, receipt_timing="normal")
-    nps_normal_active = nps_shock if shock_scenario else nps_baseline
-    nps_monthly = calculate_nps_monthly(
-        age, retire_age, monthly_income, shock_scenario=shock_scenario, receipt_timing=receipt_timing
-    )
-    shock_diff = round(nps_shock - nps_baseline, 1)
-    timing_diff = round(nps_monthly - nps_normal_active, 1)
-
-    years_to_retire = max(1, retire_age - age)
-    r_month = 0.045 / 12
-    months_save = years_to_retire * 12
-    saving_factor = ((1 + r_month) ** months_save - 1) / r_month
-    accumulated_lump_sum = monthly_saving * saving_factor
-
-    r_draw = 0.035 / 12
-    n_draw = 300
-    draw_factor = (r_draw * (1 + r_draw) ** n_draw) / ((1 + r_draw) ** n_draw - 1)
-    if accumulated_lump_sum > 0:
-        personal_monthly = round(accumulated_lump_sum * draw_factor, 1)
-    else:
-        personal_monthly = 0.0
-
-    # 국민연금 감소분(shock_diff)을 개인연금으로 메우기 위해 필요한 월 추가 적립액
-    monthly_per_1manwon_saved = saving_factor * draw_factor
-    extra_saving_for_shock = (
-        round(abs(shock_diff) / monthly_per_1manwon_saved, 1)
-        if monthly_per_1manwon_saved > 0
-        else 0.0
-    )
-
-    total_monthly = round(nps_monthly + personal_monthly, 1)
-
-    prescription = build_prescription(
-        age=age,
-        retire_age=retire_age,
-        monthly_saving=monthly_saving,
-        desired_expense=desired_expense,
-        nps_monthly=nps_monthly,
-        personal_monthly=personal_monthly,
-        total_monthly=total_monthly,
-        retire_dep=retire_kosis["old_age_dependency"],
-        retire_year=retire_year,
-    )
-    if shock_scenario:
-        prescription["summary"] = (
-            f"[인구위기 개혁 반영] 국민연금이 월 {nps_baseline:.0f}만 → {nps_monthly:.0f}만원({shock_diff:+.0f}만원)으로 줄어듭니다. "
-            + prescription["summary"]
-        )
-
+@app.route("/health", methods=["GET"])
+def health_check():
+    """서버 상태와 Gemini API Key 설정 여부만 반환한다 (키 값 노출 금지)."""
+    api_key_configured = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    logger.info("[REQUEST] GET /health | api_key_configured=%s", api_key_configured)
     return jsonify(
         {
-            "inputs": {
-                "age": age,
-                "retire_age": retire_age,
-                "monthly_saving": monthly_saving,
-                "desired_expense": desired_expense,
-                "monthly_income": monthly_income,
-                "shock_scenario": shock_scenario,
-                "receipt_timing": receipt_timing,
-            },
-            "timeline": {
-                "current_year": CURRENT_YEAR,
-                "retire_year": retire_year,
-                "years_to_retire": years_to_retire,
-            },
-            "kosis": {
-                "current": current_kosis,
-                "retire": retire_kosis,
-            },
-            "pension": {
-                "nps_monthly": nps_monthly,
-                "nps_baseline_monthly": nps_baseline,
-                "nps_shock_monthly": nps_shock,
-                "nps_normal_active": nps_normal_active,
-                "shock_diff": shock_diff,
-                "timing_diff": timing_diff,
-                "extra_saving_for_shock": extra_saving_for_shock,
-                "personal_monthly": personal_monthly,
-                "total_monthly": total_monthly,
-                "accumulated_lump_sum": round(accumulated_lump_sum, 0),
-                "nps_source": nps_api_info["source"] if nps_api_info else "simulation_model",
-            },
-            "prescription": prescription,
+            "status": "ok",
+            "api_key_configured": api_key_configured,
+            "gemini_model": gemini_model,
         }
     )
 
 
-@app.route("/api/demographic-data", methods=["GET"])
-def api_demographic_data():
-    years = KOSIS_DATA["years"]
-    s = KOSIS_DATA["series"]
+@app.route("/api/pension", methods=["POST"])
+def api_pension():
+    """국민연금 납입액 및 예상 수령액을 계산한다."""
+    try:
+        data = request.get_json(silent=True) or {}
+        birth_year = int(data["birth_year"])
+        start_age = int(data["start_age"])
+        retire_age = int(data["retire_age"])
+        monthly_salary = float(data["monthly_salary"])
+        wage_growth_rate = float(data.get("wage_growth_rate", config.DEFAULT_WAGE_GROWTH_RATE))
+        inflation_rate = float(data.get("inflation_rate", config.DEFAULT_INFLATION_RATE))
 
-    dep_series = pd.Series(s["old_age_dependency"])
-    bal_series = pd.Series(s["nps_balance_trillion"])
+        if retire_age < start_age:
+            return jsonify({"error": "은퇴 나이는 취업 나이보다 크거나 같아야 합니다."}), 400
+        if monthly_salary < 0:
+            return jsonify({"error": "월급은 0원 이상이어야 합니다."}), 400
 
-    corr_dep_bal = round(float(dep_series.corr(bal_series)), 3)
-    corr_working_fund = round(float(pd.Series(s["pop_15_64"]).corr(bal_series)), 3)
+        logger.info(
+            "[REQUEST] POST /api/pension | birth_year=%d, start_age=%d, retire_age=%d, salary=%.0f, wage=%.3f, inf=%.3f",
+            birth_year,
+            start_age,
+            retire_age,
+            monthly_salary,
+            wage_growth_rate,
+            inflation_rate,
+        )
+        result = pension_calc.calculate_pension(
+            birth_year=birth_year,
+            start_age=start_age,
+            retire_age=retire_age,
+            monthly_salary=monthly_salary,
+            wage_growth_rate=wage_growth_rate,
+            inflation_rate=inflation_rate,
+        )
+        return jsonify(result)
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("[REQUEST] POST /api/pension 입력 오류: %s", exc)
+        return jsonify({"error": f"입력값을 확인해 주세요: {exc}"}), 400
+    except Exception as exc:
+        logger.exception("[ERROR] POST /api/pension 처리 중 오류: %s", exc)
+        return jsonify({"error": "국민연금 계산 중 서버 오류가 발생했습니다."}), 500
 
-    milestones = [
-        {"year": 2026, "label": "현재 (노년부양비 31.3명)"},
-        {"year": 2041, "label": "기금 정점 (1,755조원)"},
-        {"year": 2055, "label": "기금 소진 예상"},
-        {"year": 2067, "label": "노년부양비 100명 돌파"},
+
+@app.route("/api/life", methods=["POST"])
+def api_life():
+    """월 예상 연금액으로 노후 생활 시뮬레이션을 수행한다."""
+    try:
+        data = request.get_json(silent=True) or {}
+        monthly_pension_present = float(data["monthly_pension_present"])
+        monthly_pension_nominal = (
+            float(data["monthly_pension_nominal"])
+            if data.get("monthly_pension_nominal") is not None
+            else None
+        )
+
+        logger.info(
+            "[REQUEST] POST /api/life | monthly_pension_present=%.0f",
+            monthly_pension_present,
+        )
+        result = life_calc.simulate_living(
+            monthly_pension_present=monthly_pension_present,
+            monthly_pension_nominal=monthly_pension_nominal,
+        )
+        return jsonify(result)
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("[REQUEST] POST /api/life 입력 오류: %s", exc)
+        return jsonify({"error": f"입력값을 확인해 주세요: {exc}"}), 400
+    except Exception as exc:
+        logger.exception("[ERROR] POST /api/life 처리 중 오류: %s", exc)
+        return jsonify({"error": "생활 시뮬레이션 중 서버 오류가 발생했습니다."}), 500
+
+
+@app.route("/api/plan", methods=["POST"])
+def api_plan():
+    """생애주기 자산계획 시뮬레이션을 수행한다."""
+    try:
+        data = request.get_json(silent=True) or {}
+        current_age = int(data["current_age"])
+        retire_age = int(data["retire_age"])
+        life_expectancy = int(data.get("life_expectancy", config.DEFAULT_LIFE_EXPECTANCY))
+        current_assets = float(data.get("current_assets", 0))
+        monthly_saving = float(data.get("monthly_saving", 0))
+        weights = data.get("weights")
+        target_monthly_living = float(
+            data.get("target_monthly_living", config.ADEQUATE_LIVING_COST)
+        )
+        monthly_pension_present = float(data.get("monthly_pension_present", 0))
+        inflation_rate = float(data.get("inflation_rate", config.DEFAULT_INFLATION_RATE))
+        crisis = bool(data.get("crisis", False))
+
+        if life_expectancy <= current_age:
+            return jsonify({"error": "기대수명은 현재 나이보다 커야 합니다."}), 400
+        if retire_age < current_age:
+            return jsonify({"error": "은퇴 나이는 현재 나이보다 크거나 같아야 합니다."}), 400
+
+        logger.info(
+            "[REQUEST] POST /api/plan | age=%d->%d(수명 %d), assets=%.0f, saving=%.0f, target=%.0f, crisis=%s",
+            current_age,
+            retire_age,
+            life_expectancy,
+            current_assets,
+            monthly_saving,
+            target_monthly_living,
+            crisis,
+        )
+        result = life_calc.plan_lifecycle(
+            current_age=current_age,
+            retire_age=retire_age,
+            life_expectancy=life_expectancy,
+            current_assets=current_assets,
+            monthly_saving=monthly_saving,
+            weights=weights,
+            target_monthly_living=target_monthly_living,
+            monthly_pension_present=monthly_pension_present,
+            inflation_rate=inflation_rate,
+            crisis=crisis,
+        )
+        return jsonify(result)
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("[REQUEST] POST /api/plan 입력 오류: %s", exc)
+        return jsonify({"error": f"입력값을 확인해 주세요: {exc}"}), 400
+    except Exception as exc:
+        logger.exception("[ERROR] POST /api/plan 처리 중 오류: %s", exc)
+        return jsonify({"error": "생애주기 자산계획 계산 중 서버 오류가 발생했습니다."}), 500
+
+
+@app.route("/api/returns", methods=["GET"])
+def api_returns():
+    """자산별 장기 평균수익률(CAGR)과 MDD 결과를 반환한다."""
+    try:
+        logger.info("[REQUEST] GET /api/returns")
+        result = returns_calc.get_asset_returns()
+        return jsonify(result)
+    except Exception as exc:
+        logger.exception("[ERROR] GET /api/returns 처리 중 오류: %s", exc)
+        return jsonify({"error": "자산 수익률 조회 중 서버 오류가 발생했습니다."}), 500
+
+
+@app.route("/api/cautions", methods=["GET"])
+def api_cautions():
+    """단계별 주의사항 문구를 반환한다."""
+    logger.info("[REQUEST] GET /api/cautions")
+    return jsonify(config.CAUTIONS)
+
+
+@app.route("/api/assumptions", methods=["GET"])
+def api_assumptions():
+    """계산 기준, 상수, 가정값, 데이터 기간과 출처를 표 형태로 반환한다 (비밀값 제외)."""
+    logger.info("[REQUEST] GET /api/assumptions")
+    returns_data = returns_calc.get_asset_returns()
+    assets = returns_data["assets"]
+
+    items = [
+        {
+            "name": "국민연금 보험료율",
+            "value": "2026년 9.5% → 매년 0.5%p 인상 → 2033년 이후 13.0% (1988~2025 과거 3%→6%→9%)",
+            "unit": "%",
+            "source": "국민연금법, 국민연금공단 연금액 산식",
+            "base_year": "2026~2033+",
+            "is_temp": False,
+        },
+        {
+            "name": "직장가입자 본인부담 비율",
+            "value": f"{int(config.EMPLOYEE_CONTRIBUTION_SHARE * 100)}",
+            "unit": "% (사용자·근로자 절반씩)",
+            "source": "국민연금법 제88조",
+            "base_year": "2026",
+            "is_temp": False,
+        },
+        {
+            "name": "소득대체율 비례상수",
+            "value": f"{config.REPLACEMENT_PROPORTIONAL_CONST} (2026년 이후 43% 기준, 과거 연도별 차등 적용)",
+            "unit": "배수",
+            "source": "국민연금법, 국민연금공단 연금액 산식",
+            "base_year": "1988~2026+",
+            "is_temp": False,
+        },
+        {
+            "name": "A값 (전체 가입자 평균소득월액)",
+            "value": f"{config.A_VALUE_2026:,}",
+            "unit": "원",
+            "source": "국민연금공단 2026년 적용 A값 고시",
+            "base_year": "2026",
+            "is_temp": False,
+        },
+        {
+            "name": "기준소득월액 하한 / 상한",
+            "value": f"{config.INCOME_FLOOR:,} ~ {config.INCOME_CEILING:,}",
+            "unit": "원",
+            "source": "보건복지부 고시 기준소득월액 상·하한 조정",
+            "base_year": "2026.7~2027.6",
+            "is_temp": False,
+        },
+        {
+            "name": "수급개시 나이 / 의무가입 상한 / 최소 가입기간",
+            "value": f"{config.PENSION_START_AGE}세 / {config.MANDATORY_JOIN_MAX_AGE}세 미만 / {config.MIN_CONTRIBUTION_MONTHS}개월(10년)",
+            "unit": "세 / 개월",
+            "source": "국민연금법 제61조",
+            "base_year": "2026",
+            "is_temp": False,
+        },
+        {
+            "name": "노후 최소생활비 / 적정생활비",
+            "value": f"{config.MIN_LIVING_COST:,} / {config.ADEQUATE_LIVING_COST:,}",
+            "unit": "원/월 (개인 기준)",
+            "source": "국민연금연구원 제10차 국민노후보장패널조사(KReIS)",
+            "base_year": "2023~2024 발표",
+            "is_temp": False,
+        },
+        {
+            "name": "노후 소비지출 6대 항목 비중",
+            "value": "식비 36.15%, 주거·생활 19.58%, 의료 14.03%, 교통·통신 13.84%, 의류·기타 12.54%, 여가·문화 3.86%",
+            "unit": "% (65세이상 전체가구 5년 평균)",
+            "source": "국가데이터처(통계청) KOSIS 가계동향조사",
+            "base_year": "2021~2025",
+            "is_temp": False,
+        },
+        {
+            "name": "기본 임금상승률 / 물가상승률 / 기대수명",
+            "value": f"{config.DEFAULT_WAGE_GROWTH_RATE*100:.1f}% / {config.DEFAULT_INFLATION_RATE*100:.1f}% / {config.DEFAULT_LIFE_EXPECTANCY}세",
+            "unit": "%/년, 세 (화면에서 변경 가능)",
+            "source": "국민연금 재정계산·한국은행 물가목표·통계청 생명표",
+            "base_year": "2024~2026",
+            "is_temp": False,
+        },
+        {
+            "name": "자산별 수익률 비교 기간",
+            "value": f"{config.RETURN_START_YEAR}~{config.RETURN_END_YEAR} (20년, 부동산은 2005-12 대비 2025-12)",
+            "unit": "연평균 복리수익률(CAGR)",
+            "source": "한국은행 ECOS·한국부동산원·FinanceDataReader(KS11)",
+            "base_year": "2006~2025",
+            "is_temp": returns_data["has_temp"],
+        },
     ]
 
-    return jsonify(
-        {
-            "years": years,
-            "series": s,
-            "correlations": {
-                "old_age_dep_vs_nps_balance": corr_dep_bal,
-                "working_pop_vs_nps_balance": corr_working_fund,
-            },
-            "milestones": milestones,
-            "highlights": {
-                "dep_2026": KOSIS_DATA["by_year"][2026]["old_age_dependency"],
-                "dep_2050": KOSIS_DATA["by_year"][2050]["old_age_dependency"],
-                "dep_2072": KOSIS_DATA["by_year"][2072]["old_age_dependency"],
-                "working_2026_m": round(KOSIS_DATA["by_year"][2026]["pop_15_64"] / 10000, 1),
-                "working_2072_m": round(KOSIS_DATA["by_year"][2072]["pop_15_64"] / 10000, 1),
-                "elder_2026_m": round(KOSIS_DATA["by_year"][2026]["pop_65_plus"] / 10000, 1),
-                "elder_2072_m": round(KOSIS_DATA["by_year"][2072]["pop_65_plus"] / 10000, 1),
-            },
-        }
-    )
+    for key in ("deposit", "bond", "stock", "real_estate"):
+        a = assets[key]
+        items.append(
+            {
+                "name": f"자산 수익률 - {a['label']}",
+                "value": f"{a['cagr_pct']:.2f}",
+                "unit": "%/년 (명목 CAGR)",
+                "source": a["source"],
+                "base_year": a["period"],
+                "is_temp": a["is_temp"],
+            }
+        )
+
+    defaults = {
+        "wage_growth_pct": round(config.DEFAULT_WAGE_GROWTH_RATE * 100, 1),
+        "inflation_rate_pct": round(config.DEFAULT_INFLATION_RATE * 100, 1),
+        "life_expectancy": config.DEFAULT_LIFE_EXPECTANCY,
+    }
+    return jsonify({"items": items, "defaults": defaults})
 
 
-def _fallback_chat_response(question: str) -> str:
-    """GEMINI_API_KEY가 없거나 API 호출이 실패할 때 질문 유형별로 신뢰할 수 있는 답변 제공."""
-    q = question.lower().replace(" ", "")
-    d26 = KOSIS_DATA["by_year"][2026]
-    d41 = KOSIS_DATA["by_year"][2041]
-    d55 = KOSIS_DATA["by_year"][2055]
-    d72 = KOSIS_DATA["by_year"][2072]
+@app.route("/api/population", methods=["POST"])
+def api_population():
+    """장래인구추계 시나리오별 노년부양비 및 사용자 65세 도달 연도 강조값을 반환한다."""
+    try:
+        data = request.get_json(silent=True) or {}
+        scenario = str(data.get("scenario", "중위")).strip()
+        birth_year_raw = data.get("birth_year")
+        birth_year = int(birth_year_raw) if birth_year_raw is not None and str(birth_year_raw).strip() != "" else None
+        salary_raw = data.get("salary")
+        salary = float(salary_raw) if salary_raw is not None and str(salary_raw).strip() != "" else None
 
-    if any(k in q for k in ("못받", "받을수", "받지못", "소진", "고갈", "기금", "재정", "사라지", "없어지", "망하", "파산", "지급보장", "20살", "20대", "30대")):
-        return (
-            "🏦 **결론부터 말씀드리면, 2055년에 기금이 소진되더라도 국민연금을 '아예 못 받는 것'은 아닙니다.**\n\n"
-            "- **기금 추이:** 제5차 재정계산 기준, 국민연금 기금은 2041년 약 **1,755조원**으로 정점을 찍은 뒤 수급자 증가로 **2055년경 소진**될 것으로 추계됩니다.\n"
-            "- **소진 이후 지급 방식:** 기금이 소진되면 적립금 대신 그해 걷은 보험료와 국고 지원으로 연금을 주는 **'부과방식'**으로 전환되어 연금 지급 자체는 유지됩니다(독일·프랑스 등 주요 선진국도 부과방식 운영).\n"
-            "- **왜 걱정이 나올까?** 2055년엔 노년부양비가 `{d55['old_age_dependency']}명`까지 올라가, 미래 세대의 **보험료율 인상**이나 **연금개혁** 부담이 커질 수 있습니다.\n\n"
-            "💡 **2030 세대 현실 전략:** 국민연금(기본 안전망)을 유지하되, **연금저축·IRP·ISA** 등 개인 자산을 함께 쌓아 노후 소득원을 분산해 두는 것이 가장 안전합니다."
-        )
-    if any(k in q for k in ("국민연금이뭐", "국민연금이란", "국민연금뭐", "연금이뭐", "왜내", "의무가입", "가입대상")):
-        return (
-            "🏦 **국민연금**은 국가가 운영하는 대표적인 **공적 사회보험 제도**입니다.\n\n"
-            "- **핵심 목적:** 소득이 있을 때 매달 보험료를 납부했다가, 나이가 들어 은퇴하거나 장애·사망 등 소득 활동이 어려워졌을 때 매달 연금을 받아 기본적인 생활을 유지하도록 돕습니다.\n"
-            "- **가입 대상:** 만 18세 이상 60세 미만 대한민국 국민은 원칙적으로 가입 대상이며, 직장가입자(회사와 근로자가 절반씩 부담)와 지역가입자로 나뉩니다.\n"
-            "- **장점:** 물가상승률에 맞춰 연금액이 매년 조정되고, 사망 시까지 평생 지급됩니다.\n\n"
-            "💡 최소 가입기간(10년)을 채우면 노령연금을 받을 수 있고, 탭 1 계산기에서 예상 수령액을 시뮬레이션해 볼 수 있어요!"
-        )
-    if any(k in q for k in ("보험료", "얼마내", "몇퍼센트", "소득대체율", "납부액")):
-        return (
-            "💳 **국민연금 보험료율과 소득대체율**\n\n"
-            "- **보험료율(현행 9%):** 기준소득월액의 **9%**를 납부합니다. 직장가입자는 **본인 4.5% + 회사 4.5%**를 나누어 부담하고, 지역가입자는 본인이 9%를 부담합니다.\n"
-            "- **소득대체율:** 생애 평균 소득 대비 노후에 받는 연금 비율로, 40년 가입 기준 점진적으로 조정되어 왔습니다.\n\n"
-            "💡 정확한 내 월 납부액과 예상 수령액은 **탭 1 연금 계산기**에 나이와 소득/적립액을 입력해 바로 비교해 볼 수 있습니다."
-        )
-    if any(k in q for k in ("몇살", "수령나이", "수급연령", "언제받", "조기수령", "연기연금", "추납", "최소가입", "10년")):
-        return (
-            "📅 **국민연금 수령 나이 및 활용 전략**\n\n"
-            "- **수령 시작 나이:** 출생연도에 따라 만 60세~65세로 다르며, **1969년 이후 출생자는 만 65세**부터 받습니다.\n"
-            "- **최소 가입기간:** **10년(120개월)** 이상 납부해야 매달 노령연금을 받을 수 있습니다(10년 미만이면 반환일시금 수령 또는 임의계속가입·추납 활용).\n"
-            "- **조기노령연금 vs 연기연금:** 최대 5년 일찍 받으면 연 6%씩 감액되고, 최대 5년 늦춰 받으면 연 7.2%씩 증액됩니다.\n"
-            "- **추납(추후납부):** 과거 소득이 없어 내지 못한 기간을 나중에 채워 가입기간과 수령액을 늘릴 수 있습니다."
-        )
-    if any(k in q for k in ("얼마받", "수령액", "예상연금", "계산")):
-        return (
-            "🧮 **국민연금 예상 수령액 확인 방법**\n\n"
-            "- 국민연금 수령액은 **가입기간(납부 개월 수)**과 **가입 기간 중 평균 소득**에 비례해 결정됩니다.\n"
-            "- 정확한 개인별 조회는 **국민연금공단(1355)** 또는 '내 곁에 국민연금' 앱에서 확인할 수 있고, 이 웹앱의 **탭 1 계산기**에서도 나이와 적립액을 넣어 노후 자금을 바로 시뮬레이션해 볼 수 있습니다."
-        )
-    if any(k in q for k in ("유족", "장애", "사망", "반환일시금", "크레딧", "군대", "출산", "실업")):
-        return (
-            "🛡️ **국민연금의 추가 보장 및 크레딧 제도**\n\n"
-            "- **유족연금·장애연금:** 노령연금 외에도 가입 중 질병·사고로 장애가 생기거나 사망했을 때 본인 또는 유족에게 연금이 지급됩니다.\n"
-            "- **반환일시금:** 만 60세 도달 시 가입기간이 10년 미만이면 납부한 보험료에 이자를 더해 일시금으로 돌려받을 수 있습니다(또는 임의계속가입으로 10년 채우기 가능).\n"
-            "- **가입기간 추가 산입(크레딧):** 군 복무, 출산, 실업 기간에 대해 일정 가입기간을 추가로 인정해 주는 제도가 있습니다."
-        )
-    if any(k in q for k in ("irp", "연금저축", "isa", "세액공제", "개인연금", "노후준비", "노후대비", "전략", "은퇴")):
-        return (
-            "💰 **개인연금(연금저축·IRP) 활용 핵심**\n\n"
-            "- **세액공제 혜택:** 연금저축(연 최대 600만 원)과 IRP를 합산해 **연 최대 900만 원**까지 세액공제(총급여에 따라 13.2%~16.5%)를 받을 수 있습니다.\n"
-            "- **국민연금과의 역할 분담:** 국민연금이 기본 생활비(물가 연동·평생 지급)를 담당한다면, 연금저축·IRP는 **부족한 노후 생활비를 채우는 2층·3층 연금** 역할을 합니다.\n\n"
-            "💡 탭 1 시뮬레이터에서 월 적립액과 기대수익률을 조절해 복리 효과를 확인해 보세요!"
-        )
-    if any(k in q for k in ("부양비", "어르신", "청년", "몇명")):
-        return (
-            f"📊 **통계청(KOSIS) 장래인구추계**에 따르면 노년부양비(생산연령인구 100명당 65세 이상 인구)는 가파르게 상승해요.\n\n"
-            f"- **2026년:** `{d26['old_age_dependency']}명` (청년 약 3.2명이 어르신 1명 부양)\n"
-            f"- **2041년(기금 정점):** `{d41['old_age_dependency']}명`\n"
-            f"- **2055년(기금 소진 예상):** `{d55['old_age_dependency']}명`\n"
-            f"- **2072년:** `{d72['old_age_dependency']}명` (청년 1명보다 어르신이 더 많아짐!)\n\n"
-            "💡 이 때문에 미래 세대의 부양 부담을 덜려면 개인연금(연금저축·IRP)을 통한 **스스로 노후 준비**가 꼭 필요해요."
-        )
-    if any(k in q for k in ("생산", "인구", "고령", "비중", "중위연령", "저출산")):
-        return (
-            f"👥 **대한민국 인구구조 변화 (KOSIS 데이터)**\n\n"
-            f"- **생산연령인구(15~64세):** 2026년 `{d26['pop_15_64']/10000:,.0f}만명({d26['ratio_15_64']}%)` → "
-            f"2072년 `{d72['pop_15_64']/10000:,.0f}만명({d72['ratio_15_64']}%)`로 절반 이하 감소\n"
-            f"- **고령인구(65세 이상):** 2026년 `{d26['pop_65_plus']/10000:,.0f}만명({d26['ratio_65_plus']}%)` → "
-            f"2072년 `{d72['pop_65_plus']/10000:,.0f}만명({d72['ratio_65_plus']}%)`로 급증\n\n"
-            f"중위연령 역시 2026년 `{d26['median_age']}세`에서 2072년 `{d72['median_age']}세`로 높아집니다."
-        )
-    return (
-        "🌱 **국민연금·노후 준비 핵심 가이드**\n\n"
-        "- **국민연금 기본:** 만 18~60세 가입, 최소 10년 납부 시 1969년 이후 출생자 기준 **만 65세부터 평생 수령**(물가 연동)합니다.\n"
-        "- **재정 전망:** 2055년 기금 소진 예상 이후에도 부과방식으로 전환되어 연금은 지급되지만, 노년부양비 상승(2026년 `31.3명` → 2055년 `82.1명`)으로 개인 노후 대비가 중요합니다.\n"
-        "- **개인 대비:** **연금저축·IRP 세액공제(연 최대 900만 원)**를 함께 활용하면 노후 소득을 안정적으로 보완할 수 있습니다.\n\n"
-        "💡 더 구체적인 질문(예: `수령 나이`, `기금 소진`, `연금저축/IRP`, `보험료율`)을 입력해 주시면 자세히 설명해 드릴게요!"
-    )
+        logger.info("[REQUEST] POST /api/population | scenario=%s, birth_year=%s, salary=%s", scenario, birth_year, salary)
+        result = population_calc.calculate_population(scenario=scenario, birth_year=birth_year, monthly_salary=salary)
+        return jsonify(result)
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("[REQUEST] POST /api/population 입력 오류: %s", exc)
+        return jsonify({"error": f"입력값을 확인해 주세요: {exc}"}), 400
+    except Exception as exc:
+        logger.exception("[ERROR] POST /api/population 처리 중 오류: %s", exc)
+        return jsonify({"error": "인구 지표 계산 중 서버 오류가 발생했습니다."}), 500
 
 
-def _call_gemini_rest(
-    question: str,
-    history: List[Dict[str, Any]],
-    user_context: Optional[Dict[str, Any]] = None,
-) -> Optional[Dict[str, str]]:
-    """Gemini REST API를 직접 호출해 서버리스(Vercel) 환경에서도 빠르게 응답."""
-    if not _is_valid_key(GEMINI_API_KEY):
-        return None
+def _clamp_num(val, lo, hi, label: str, notes: list[str], is_int: bool = False):
+    """숫자를 [lo, hi] 범위로 클램프하고 보정 시 notes에 기록한다."""
+    num = float(val)
+    if num < lo:
+        notes.append(f"{label}을(를) 최소값 {lo:g}으로 보정했어요.")
+        num = float(lo)
+    elif num > hi:
+        notes.append(f"{label}을(를) 최대값 {hi:g}으로 보정했어요.")
+        num = float(hi)
+    return int(round(num)) if is_int else num
 
-    contents = []
-    for turn in history[-6:]:
-        if not isinstance(turn, dict):
-            continue
-        role = "model" if turn.get("role") == "assistant" else "user"
-        text = str(turn.get("content", "")).strip()
-        if text:
-            contents.append({"role": role, "parts": [{"text": text}]})
-    contents.append({"role": "user", "parts": [{"text": question}]})
 
-    payload = {
-        "systemInstruction": {"parts": [{"text": _build_chat_system_instruction(user_context)}]},
-        "contents": contents,
-        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 900},
+def _exec_get_population(args: dict, raw_ctx: dict) -> dict:
+    notes: list[str] = []
+    inputs = raw_ctx.get("inputs") or {}
+    birth_year_raw = args.get("birth_year")
+    year_raw = args.get("year")
+
+    if birth_year_raw is not None:
+        birth_year = _clamp_num(birth_year_raw, 1940, 2010, "출생연도", notes, is_int=True)
+        target_65 = birth_year + 65
+        if target_65 > 2072:
+            notes.append("인구추계 자료가 2072년까지라 2072년 기준으로 조회했어요.")
+        pop = population_calc.calculate_population(scenario="중위", birth_year=birth_year)
+        hl = pop.get("highlight") or {}
+        lookup_year = hl.get("year", min(2072, max(2005, target_65)))
+    else:
+        default_y = 2026
+        if year_raw is None:
+            by = inputs.get("birth_year")
+            default_y = min(2072, max(2005, int(by) + 65)) if by is not None else 2026
+        lookup_year = _clamp_num(year_raw if year_raw is not None else default_y, 2005, 2072, "조회 연도", notes, is_int=True)
+        pop = population_calc.calculate_population(scenario="중위", birth_year=inputs.get("birth_year"))
+        target_65 = None
+
+    row = next((s for s in pop["series"] if s["year"] == lookup_year), pop["series"][-1])
+    per_10 = round(row["old_age_dependency_ratio"] / 10.0, 1)
+    return {
+        "year": row["year"],
+        "birth_year": birth_year_raw if birth_year_raw is not None else None,
+        "target_65_year": target_65,
+        "data_type": row["data_type"],
+        "old_age_dependency_ratio_per_100": row["old_age_dependency_ratio"],
+        "elderly_per_10_youth": per_10,
+        "elderly_per_10_youth_text": f"청년 10명당 노인 약 {per_10}명",
+        "working_age_population": row["pop_15_64"],
+        "elderly_population": row["pop_65_plus"],
+        "source": "통계청 장래인구추계 (중위 추계)",
+        "clamped_notes": notes,
     }
 
-    preferred = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
-    candidates = [preferred] + [m for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite") if m != preferred]
+
+def _exec_get_premium_burden(args: dict, raw_ctx: dict) -> dict:
+    notes: list[str] = []
+    inputs = raw_ctx.get("inputs") or {}
+    sal_raw = args.get("salary")
+    if sal_raw is None:
+        sal_raw = inputs.get("salary", config.A_VALUE_2026)
+
+    sal_num = float(sal_raw)
+    if sal_num <= 0:
+        sal_num = float(config.A_VALUE_2026)
+        notes.append("월급이 0 이하라 기본 A값(3,193,511원)으로 계산했어요.")
+
+    base_income = _clamp_num(sal_num, config.INCOME_FLOOR, config.INCOME_CEILING, "월급", notes, is_int=True)
+    year_raw = args.get("year")
+    lookup_year = _clamp_num(year_raw if year_raw is not None else 2026, 2026, 2093, "조회 연도", notes, is_int=True)
+
+    paygo = paygo_calc.calculate_paygo(birth_year=None, monthly_salary=base_income)
+    depletion_year = paygo["depletion_year"]
+
+    if lookup_year <= 2070:
+        total_rate_pct = round(config.get_contribution_rate(lookup_year) * 100.0, 2)
+        phase = "기금 소진 전 (법정 보험료율)"
+        basis_year = lookup_year
+    else:
+        # 2071년 기금 소진 이후는 CSV 공식 연도(2079년 39.2%, 2093년 33.6%) 중 가장 가까운 연도 사용 (보간 금지)
+        post_candidates = [r for r in paygo["chart_series"] if r["phase"] == "소진 후"]
+        nearest = min(post_candidates, key=lambda r: abs(r["year"] - lookup_year))
+        total_rate_pct = nearest["total_rate_pct"]
+        phase = f"기금 소진({depletion_year}년) 후 필요 보험료율"
+        basis_year = nearest["year"]
+        if basis_year != lookup_year:
+            notes.append(f"소진 후 연도는 보간 없이 가장 가까운 공식 추계 연도({basis_year}년) 기준을 사용했어요.")
+
+    emp_rate_pct = round(total_rate_pct * config.EMPLOYEE_CONTRIBUTION_SHARE, 4)
+    emp_monthly_won = round(base_income * (emp_rate_pct / 100.0))
+
+    return {
+        "requested_year": lookup_year,
+        "basis_year": basis_year,
+        "depletion_year": depletion_year,
+        "phase": phase,
+        "input_salary_won": round(sal_num),
+        "base_income_won": base_income,
+        "total_rate_pct": total_rate_pct,
+        "employee_rate_pct": emp_rate_pct,
+        "employee_monthly_won": emp_monthly_won,
+        "employee_monthly_man_won": round(emp_monthly_won / 10000.0, 1),
+        "source": "국민연금법 · 보건복지부 연금개혁 Q&A(13·43 기준)",
+        "clamped_notes": notes,
+    }
+
+
+def _exec_get_reform_projection(args: dict, raw_ctx: dict) -> dict:
+    scen = str(args.get("scenario", "13_43")).strip()
+    if scen not in ("13_43", "9_40"):
+        scen = "13_43"
+    return paygo_calc.get_reform_projection(scenario=scen)
+
+
+def _exec_run_pension(args: dict, raw_ctx: dict) -> dict:
+    notes: list[str] = []
+    inputs = raw_ctx.get("inputs") or {}
+    birth_year = _clamp_num(inputs.get("birth_year", 2005), 1940, 2010, "출생연도", notes, is_int=True)
+    retire_age = _clamp_num(inputs.get("retire_age", 60), 40, 75, "은퇴 나이", notes, is_int=True)
+
+    sal_raw = args.get("salary") if args.get("salary") is not None else inputs.get("monthly_salary", 3500000)
+    salary = _clamp_num(sal_raw, config.INCOME_FLOOR, config.INCOME_CEILING, "월급", notes, is_int=True)
+
+    max_start = max(18, min(59, retire_age - 1))
+    start_raw = args.get("job_start_age") if args.get("job_start_age") is not None else inputs.get("start_age", 27)
+    job_start_age = _clamp_num(start_raw, 18, max_start, "취업 나이", notes, is_int=True)
+
+    wg_raw = args.get("wage_growth") if args.get("wage_growth") is not None else inputs.get("wage_growth_pct", config.DEFAULT_WAGE_GROWTH_RATE * 100.0)
+    wage_growth_pct = _clamp_num(wg_raw, 0.0, 15.0, "연 임금상승률(%)", notes, is_int=False)
+
+    inf_pct = _clamp_num(inputs.get("inflation_rate_pct", config.DEFAULT_INFLATION_RATE * 100.0), 1.0, 4.0, "연 물가상승률(%)", notes, is_int=False)
+
+    res = pension_calc.calculate_pension(
+        birth_year=birth_year,
+        start_age=job_start_age,
+        retire_age=retire_age,
+        monthly_salary=salary,
+        wage_growth_rate=wage_growth_pct / 100.0,
+        inflation_rate=inf_pct / 100.0,
+    )
+    pension_years = max(0, config.DEFAULT_LIFE_EXPECTANCY - config.PENSION_START_AGE)
+    total_25y_present = round(res["monthly_pension_present"] * 12 * pension_years)
+    return {
+        "monthly_pension_present": res["monthly_pension_present"],
+        "total_pension_25y_present": total_25y_present,
+        "monthly_pension_nominal": res["monthly_pension_nominal"],
+        "pension_start_year": res["pension_start_year"],
+        "contribution_months": res["contribution_months"],
+        "used_params": {
+            "birth_year": birth_year,
+            "salary": salary,
+            "job_start_age": job_start_age,
+            "retire_age": retire_age,
+            "wage_growth_pct": wage_growth_pct,
+            "inflation_rate_pct": inf_pct,
+        },
+        "clamped_notes": notes,
+    }
+
+
+def _exec_run_scenario(args: dict, raw_ctx: dict) -> dict:
+    notes: list[str] = []
+    inputs = raw_ctx.get("inputs") or {}
+    pension_ctx = raw_ctx.get("pension") or {}
+
+    current_age = _clamp_num(inputs.get("current_age", 21), 18, 70, "현재 나이", notes, is_int=True)
+    retire_raw = args.get("retire_age") if args.get("retire_age") is not None else inputs.get("retire_age", 60)
+    retire_age = _clamp_num(retire_raw, max(current_age, 40), 75, "은퇴 나이", notes, is_int=True)
+
+    sav_raw = args.get("monthly_saving") if args.get("monthly_saving") is not None else inputs.get("monthly_saving", 300000)
+    monthly_saving = _clamp_num(sav_raw, 0, 20_000_000, "월 추가 저축액", notes, is_int=True)
+
+    ast_raw = args.get("current_assets") if args.get("current_assets") is not None else inputs.get("current_assets", 10_000_000)
+    current_assets = _clamp_num(ast_raw, 0, 10_000_000_000, "현재 모아둔 자산", notes, is_int=True)
+
+    liv_raw = args.get("living_cost") if args.get("living_cost") is not None else inputs.get("target_monthly_living", config.ADEQUATE_LIVING_COST)
+    living_cost = _clamp_num(liv_raw, 0, 20_000_000, "목표 노후 월 생활비", notes, is_int=True)
+
+    pen_raw = args.get("pension")
+    if pen_raw is None:
+        pen_raw = inputs.get("monthly_pension_present") or pension_ctx.get("monthly_pension_present") or 0
+    monthly_pension_present = _clamp_num(pen_raw, 0, 10_000_000, "월 국민연금(오늘 가치)", notes, is_int=True)
+
+    inf_raw = args.get("inflation") if args.get("inflation") is not None else inputs.get("inflation_rate_pct", config.DEFAULT_INFLATION_RATE * 100.0)
+    inflation_pct = _clamp_num(inf_raw, 1.0, 4.0, "연 물가상승률(%)", notes, is_int=False)
+
+    w_in = args.get("weights") if isinstance(args.get("weights"), dict) else (inputs.get("weights") or {"deposit": 40, "bond": 20, "stock": 40})
+    w_dep = max(0.0, float(w_in.get("deposit", 0)))
+    w_bond = max(0.0, float(w_in.get("bond", 0)))
+    w_stock = max(0.0, float(w_in.get("stock", 0)))
+    w_sum = w_dep + w_bond + w_stock
+    if w_sum <= 0:
+        weights_norm = {"deposit": 40.0, "bond": 20.0, "stock": 40.0}
+        notes.append("자산 비중 합계가 0이라 기본값(40/20/40)으로 계산했어요.")
+    else:
+        weights_norm = {
+            "deposit": round(w_dep / w_sum * 100.0, 1),
+            "bond": round(w_bond / w_sum * 100.0, 1),
+            "stock": round(max(0.0, 100.0 - round(w_dep / w_sum * 100.0, 1) - round(w_bond / w_sum * 100.0, 1)), 1),
+        }
+
+    glide = str(args.get("glide", "none")).strip()
+    if glide not in ("none", "100_minus_age", "target_at_retire"):
+        glide = "none"
+
+    target_stock_raw = args.get("target_stock_at_retire")
+    target_stock_at_retire = (
+        _clamp_num(target_stock_raw, 0, 100, "은퇴 시 목표 주식 비중(%)", notes, is_int=False)
+        if target_stock_raw is not None
+        else None
+    )
+
+    crisis_val = args.get("crisis")
+    crisis = bool(inputs.get("crisis", True)) if crisis_val is None else bool(crisis_val)
+    crisis_age_raw = args.get("crisis_age")
+    crisis_age = (
+        _clamp_num(crisis_age_raw, retire_age, 80, "위기 발생 나이", notes, is_int=True)
+        if crisis_age_raw is not None
+        else retire_age
+    )
+
+    res = life_calc.run_chat_scenario(
+        current_age=current_age,
+        retire_age=retire_age,
+        current_assets=current_assets,
+        monthly_saving=monthly_saving,
+        weights=weights_norm,
+        target_monthly_living=living_cost,
+        monthly_pension_present=monthly_pension_present,
+        inflation_rate=inflation_pct / 100.0,
+        glide=glide,
+        target_stock_at_retire=target_stock_at_retire,
+        crisis=crisis,
+        crisis_age=crisis_age,
+    )
+    res["used_params"] = {
+        "current_age": current_age,
+        "retire_age": retire_age,
+        "current_assets": current_assets,
+        "monthly_saving": monthly_saving,
+        "living_cost": living_cost,
+        "weights_pct": weights_norm,
+        "monthly_pension_present": monthly_pension_present,
+        "inflation_rate_pct": inflation_pct,
+        "glide": glide,
+        "target_stock_at_retire": target_stock_at_retire,
+        "crisis": crisis,
+        "crisis_age": crisis_age if crisis else None,
+    }
+    res["평상시_90세_잔액"] = res.get("final_balance_present", 0)
+    res["평상시_소진나이"] = res.get("depletion_age")
+    res["평상시_부족액"] = res.get("shortfall_present", 0)
+    res["위기시_90세_잔액"] = res.get("crisis_final_balance_present", 0)
+    res["위기시_소진나이"] = res.get("crisis_depletion_age")
+    res["위기시_부족액"] = res.get("crisis_shortfall_present", 0)
+    res["위기_손실액"] = res.get("crisis_loss_present", 0)
+    res["은퇴시_자산합계"] = res.get("at_retire_balance_present", 0)
+    res["은퇴시_비중"] = res.get("at_retire_weights_pct")
+    res["필요_월_저축"] = res.get("required_monthly_saving", 0)
+    res["clamped_notes"] = notes
+    return res
+
+
+_TOOL_DECLS = {
+    "get_population": {
+        "name": "get_population",
+        "description": "특정 연도 또는 출생연도(65세 도달 연도 기준)의 통계청 장래인구추계 노년부양비, 청년 10명당 부양 노인 수, 총인구·생산연령인구·65세 이상 인구를 조회합니다.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "year": {"type": "INTEGER", "description": "조회할 연도 (2005~2072)"},
+                "birth_year": {"type": "INTEGER", "description": "출생연도 (1940~2010, 입력 시 65세 도달 연도 기준으로 조회)"},
+            },
+        },
+    },
+    "get_premium_burden": {
+        "name": "get_premium_burden",
+        "description": "월급(세전)과 연도 기준으로 국민연금 보험료율(2071년 소진 전 법정 vs 소진 후 필요 보험료율)과 직장인 본인 월 부담액을 계산합니다.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "salary": {"type": "NUMBER", "description": "세전 월급 (원, 미입력 시 기본 A값 3,193,511원)"},
+                "year": {"type": "INTEGER", "description": "조회 연도 (2026~2093)"},
+            },
+        },
+    },
+    "get_reform_projection": {
+        "name": "get_reform_projection",
+        "description": "보건복지부 연금개혁 Q&A 대안별 재정전망 CSV 값을 조회합니다 ('13_43': 개혁후 13%·43%, '9_40': 개혁전 9%·40%).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "scenario": {"type": "STRING", "description": "'13_43' 또는 '9_40'"},
+            },
+            "required": ["scenario"],
+        },
+    },
+    "run_scenario": {
+        "name": "run_scenario",
+        "description": "은퇴 나이, 월 저축액, 현재 자산, 목표 생활비, 자산 비중, 글라이드 패스(리밸런싱), 위기 시점 등을 바꿔 노후 자산 시뮬레이션을 실행합니다. 생략한 파라미터는 현재 화면 입력값을 사용합니다.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "retire_age": {"type": "INTEGER", "description": "은퇴 나이 (현재 나이~75)"},
+                "monthly_saving": {"type": "NUMBER", "description": "월 추가 저축액 (원)"},
+                "current_assets": {"type": "NUMBER", "description": "현재 모아둔 자산 (원)"},
+                "living_cost": {"type": "NUMBER", "description": "목표 노후 월 생활비 (오늘 가치, 원)"},
+                "weights": {
+                    "type": "OBJECT",
+                    "description": "자산 배분 비중 (예금/채권/주식, 합계 100)",
+                    "properties": {
+                        "deposit": {"type": "NUMBER"},
+                        "bond": {"type": "NUMBER"},
+                        "stock": {"type": "NUMBER"},
+                    },
+                },
+                "pension": {"type": "NUMBER", "description": "예상 월 국민연금 수령액 (오늘 가치, 원)"},
+                "glide": {"type": "STRING", "description": "'none' | '100_minus_age' | 'target_at_retire'"},
+                "target_stock_at_retire": {"type": "NUMBER", "description": "glide='target_at_retire'일 때 은퇴 시 목표 주식 비중 (0~100%)"},
+                "crisis": {"type": "BOOLEAN", "description": "위기 시나리오(주식 -54.5% 폭락) 포함 여부"},
+                "crisis_age": {"type": "INTEGER", "description": "위기 발생 나이 (은퇴 나이~80, 기본값은 은퇴 직후)"},
+                "inflation": {"type": "NUMBER", "description": "연 물가상승률 (1~4%)"},
+            },
+        },
+    },
+    "run_pension": {
+        "name": "run_pension",
+        "description": "월급·취업 나이·임금상승률을 바꿔 예상 국민연금(오늘 가치 월 수령액 및 25년 총액)을 계산합니다.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "salary": {"type": "NUMBER", "description": "세전 월급 (원)"},
+                "job_start_age": {"type": "INTEGER", "description": "취업 나이 (18~59)"},
+                "wage_growth": {"type": "NUMBER", "description": "연 임금상승률 (%, 예: 3.4)"},
+            },
+        },
+    },
+}
+
+_TOOL_EXECUTORS = {
+    "get_population": _exec_get_population,
+    "get_premium_burden": _exec_get_premium_burden,
+    "get_reform_projection": _exec_get_reform_projection,
+    "run_scenario": _exec_run_scenario,
+    "run_pension": _exec_run_pension,
+}
+
+
+def _compact_chat_context(tab: str, raw_ctx: dict) -> dict:
+    """Gemini에게 원자료 전체가 아닌 핵심 계산 결과 요약 JSON만 전달하도록 정제한다."""
+    if not isinstance(raw_ctx, dict):
+        return {}
+
+    compact = {}
+
+    if isinstance(raw_ctx.get("inputs"), dict):
+        compact["inputs"] = raw_ctx["inputs"]
+
+    if tab == "population" and isinstance(raw_ctx.get("population"), dict):
+        pop = raw_ctx["population"]
+        key_years = {2005, 2021, 2025, 2026, 2050, 2072}
+        if isinstance(pop.get("highlight"), dict) and pop["highlight"].get("year"):
+            key_years.add(pop["highlight"]["year"])
+        series = [
+            s for s in (pop.get("series") or [])
+            if s.get("year") in key_years
+        ]
+        compact["population"] = {
+            "scenario": pop.get("scenario"),
+            "period": pop.get("period"),
+            "unit": "생산연령인구(15~64세) 100명당 고령인구(65세 이상) 명",
+            "highlight_65": pop.get("highlight"),
+            "key_years": series,
+        }
+        return compact
+
+    if isinstance(raw_ctx.get("pension"), dict):
+        p = dict(raw_ctx["pension"])
+        p.pop("yearly_contributions", None)
+        compact["pension"] = p
+
+    if isinstance(raw_ctx.get("life"), dict):
+        compact["life"] = raw_ctx["life"]
+
+    if isinstance(raw_ctx.get("plan"), dict):
+        pl = dict(raw_ctx["plan"])
+        if isinstance(pl.get("timeline"), list):
+            pl["timeline_sample"] = [
+                t for t in pl["timeline"]
+                if t.get("age") in {pl.get("current_age"), pl.get("retire_age"), pl.get("pension_start_age"), pl.get("depletion_age"), pl.get("life_expectancy")}
+                or (t.get("age", 0) % 10 == 0)
+            ]
+            pl.pop("timeline", None)
+        if isinstance(pl.get("crisis_comparison"), dict):
+            cc = dict(pl["crisis_comparison"])
+            for side in ("normal", "crisis"):
+                if isinstance(cc.get(side), dict):
+                    cc[side] = {k: v for k, v in cc[side].items() if k != "timeline"}
+            pl["crisis_comparison"] = cc
+        compact["plan"] = pl
+
+    if isinstance(raw_ctx.get("returns"), dict):
+        ret = raw_ctx["returns"]
+        compact["returns"] = {
+            "period": ret.get("period"),
+            "assets": {
+                k: {
+                    "label": v.get("label"),
+                    "cagr_pct": v.get("cagr_pct"),
+                    "is_temp": v.get("is_temp"),
+                }
+                for k, v in (ret.get("assets") or {}).items()
+                if k in {"deposit", "bond", "stock"}
+            },
+            "mdd": {
+                k: {
+                    "label": v.get("label"),
+                    "mdd_pct": v.get("mdd_pct"),
+                    "recovery_months": v.get("recovery_months"),
+                    "note": v.get("note"),
+                }
+                for k, v in (ret.get("mdd") or {}).items()
+                if k in {"deposit", "bond", "stock"}
+            },
+        }
+
+    return compact
+
+
+def _find_unseen_numbers(answer: str, allowed_blob: str) -> list[str]:
+    """답변 속 숫자 중 도구 결과·컨텍스트·상품팩트에 없는 숫자를 찾는다."""
+    plain = allowed_blob.replace(",", "")
+    allowed_ints = {int(x) for x in re.findall(r"\b\d+\b", plain)}
+    allowed_common = {
+        "1", "2", "3", "4", "5", "10", "55", "60", "65", "80", "90", "100",
+        "2008", "2026", "2055", "2056", "2064", "2071", "2072", "54.5",
+    }
+
+    unseen: list[str] = []
+    masked_spans: list[tuple[int, int]] = []
+
+    # 1) 'X억 Y만 원' / 'X억 원' / 'Y만 원' 표기 검증 (버림·반올림 둘 다 허용)
+    for m in re.finditer(r"(\d+(?:,\d{3})*)\s*억(?:\s*(\d+(?:,\d{3})*)\s*만)?\s*원?", answer):
+        eok = int(m.group(1).replace(",", ""))
+        man = int(m.group(2).replace(",", "")) if m.group(2) else 0
+        man_total = eok * 10_000 + man
+        matched = any(
+            (a // 10_000 == man_total or round(a / 10_000) == man_total)
+            if m.group(2)
+            else (round(a / 100_000_000) == eok or a // 100_000_000 == eok)
+            for a in allowed_ints
+            if a >= 100_000_000
+        )
+        if not matched:
+            unseen.append(m.group(0).strip())
+        masked_spans.append(m.span())
+
+    for m in re.finditer(r"(\d+(?:,\d{3})*)\s*만\s*원?", answer):
+        if any(s <= m.start() and m.end() <= e for s, e in masked_spans):
+            continue
+        man_total = int(m.group(1).replace(",", ""))
+        matched = any(
+            (a // 10_000 == man_total or round(a / 10_000) == man_total)
+            for a in allowed_ints
+            if a >= 10_000
+        )
+        if not matched:
+            unseen.append(m.group(0).strip())
+        masked_spans.append(m.span())
+
+    # 2) 나머지 숫자 검증: 4자리 이상 원 단위 금액은 콤마 제거 후 '정확히 일치'만 통과
+    for m in re.finditer(r"\d+(?:,\d{3})*(?:\.\d+)?", answer):
+        if any(s <= m.start() and m.end() <= e for s, e in masked_spans):
+            continue
+        raw = m.group(0)
+        clean = raw.replace(",", "")
+        if clean in allowed_common or clean in plain:
+            continue
+        digits_only = clean.replace(".", "")
+        if len(digits_only) >= 2:
+            unseen.append(raw)
+
+    return unseen
+
+
+def _has_scenario_change_signal(question: str) -> bool:
+    """②탭 질문에 조건 변경·시뮬레이션 신호가 있는지 판별한다."""
+    keywords = ("은퇴", "저축", "월급", "생활비", "비중", "주식", "위기", "폭락", "늦추", "줄이", "늘리", "바꾸", "당기", "미루")
+    if any(kw in question for kw in keywords):
+        return True
+    return bool(re.search(r"\d+\s*(?:세|살|만\s*원|만원|%|년)", question))
+
+
+def _fallback_chat_response(question: str, tab: str, compact_ctx: dict) -> str:
+    """GEMINI_API_KEY가 없거나 API 호출이 실패할 때 현재 계산 컨텍스트를 바탕으로 답변."""
+    q = question.lower().replace(" ", "")
+
+    if any(k in q for k in ("국민연금이뭐", "국민연금이란", "국민연금뭐", "연금이뭐", "왜내", "의무가입")):
+        return (
+            "🏦 **국민연금**은 국가가 운영하는 대표적인 **공적 사회보험 제도**입니다.\n\n"
+            "- **핵심 목적:** 소득이 있을 때 매달 보험료를 납부했다가, 은퇴·장애·사망 시 매월 연금을 받아 기본적인 노후 생활을 유지하도록 돕습니다.\n"
+            "- **장점:** 물가상승률에 맞춰 연금액이 매년 조정되고, 사망 시까지 평생(종신) 지급됩니다."
+        )
+
+    if tab == "population":
+        sel_year = compact_ctx.get("선택연도") or compact_ctx.get("기준_65세_연도") or 2026
+        per10 = compact_ctx.get("청년10명당_부양노인수", "-")
+        workers_per_1 = compact_ctx.get("노인1명당_생산인구", "-")
+        dep_ratio = compact_ctx.get("노년부양비_퍼센트", "-")
+        before_fee = compact_ctx.get("소진전_본인월보험료_만원")
+        after_fee = compact_ctx.get("소진후_본인월보험료_만원")
+        deplete_yr = compact_ctx.get("기금소진_연도", 2071)
+
+        if any(k in q for k in ("보험료", "소진", "고갈", "부과", "못받", "월급")):
+            return (
+                f"💸 **기금 소진({deplete_yr}년) 전후 직장인 월 보험료 변화**\n\n"
+                f"- **소진 전(법정 기준):** 본인 월 부담액 약 **{before_fee}만 원**\n"
+                f"- **소진 후(부과방식 전환):** 그해 걷은 보험료로 연금을 지급해야 하므로 약 **{after_fee}만 원** 수준으로 부담이 커집니다.\n"
+                "- **주의할 점:** 기금이 소진되더라도 제도 자체가 사라지는 것은 아니지만, 미래 세대의 보험료 부담이 크게 늘어 개인 노후 대비가 중요해집니다."
+            )
+        return (
+            f"📊 **{sel_year}년 기준 인구구조 요약 (청년 10명당 기준)**\n\n"
+            f"- **청년 10명당 부양 어르신:** 약 **{per10}명** (노년부양비 `{dep_ratio}%`)\n"
+            f"- **어르신 1명당 생산연령인구:** 약 **{workers_per_1}명**\n\n"
+            "💡 상단 연도 슬라이더를 움직이거나 STEP 3 그래프에서 기금 소진 전후 월 보험료 변화를 함께 비교해 보세요!"
+        )
+
+    # tab == "plan"
+    monthly_pen = compact_ctx.get("오늘가치_월연금_만원")
+    retire_age = compact_ctx.get("은퇴나이")
+    shortfall = compact_ctx.get("적정생활비_부족액_만원")
+    req_save = compact_ctx.get("필요_월저축_만원")
+    cur_save = compact_ctx.get("현재_월저축_만원")
+    deplete_age = compact_ctx.get("자산소진_예상나이")
+
+    if any(k in q for k in ("공백", "60", "65", "은퇴", "부족", "저축", "얼마")):
+        return (
+            f"🧭 **현재 시뮬레이션 맞춤 코칭**\n\n"
+            f"- **예상 국민연금:** 오늘 가치 기준 **월 {monthly_pen}만 원** (적정생활비 197.6만 원 대비 부족액 `{shortfall}만 원`)\n"
+            f"- **자산 계획 진단:** 은퇴 나이 `{retire_age}세`, 현재 월 저축 `{cur_save}만 원` 기준 목표 생활비 유지를 위해 필요한 월 저축액은 약 **{req_save}만 원**입니다.\n"
+            f"- **자산 소진 예상:** {deplete_age} (조기 은퇴 시 국민연금 수령 전 공백 기간 생활비 인출에 유의하세요!)"
+        )
+    return (
+        f"🌱 **내 노후 설계 요약**\n\n"
+        f"- **예상 월 국민연금:** 오늘 가치 **{monthly_pen}만 원**\n"
+        f"- **현재 월 저축:** `{cur_save}만 원` / **필요 월 저축:** `{req_save}만 원`\n"
+        "- **자산 소진 예상:** "
+        f"`{deplete_age}`\n\n"
+        "💡 STEP 4에서 월 저축액·자산 비중(예금/채권/주식)이나 위기 시뮬레이션 버튼을 눌러 결과를 바로 비교해 보세요!"
+    )
+
+
+def _call_gemini_rest_with_tools(
+    question: str,
+    tab: str,
+    compact_ctx: dict,
+    raw_context: dict,
+    history: list,
+    api_key: str,
+    gemini_model: str,
+) -> dict | None:
+    """Gemini REST API를 사용해 Function Calling 포함 챗봇 응답을 생성한다."""
+    bot_cfg = config.CHAT_BOTS[tab]
+    tool_decls = [_TOOL_DECLS[name] for name in bot_cfg["tools"] if name in _TOOL_DECLS]
+
+    contents = []
+    if isinstance(history, list):
+        for h in history[-6:]:
+            if isinstance(h, dict) and h.get("role") in ("user", "model") and h.get("text"):
+                contents.append({"role": h["role"], "parts": [{"text": str(h["text"])}]})
+
+    user_prompt = (
+        f"[현재 화면 입력 및 계산 요약 JSON]\n{json.dumps(compact_ctx, ensure_ascii=False)}\n\n"
+        f"[사용자 질문]\n{question}"
+    )
+    contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+
+    candidates = [gemini_model] + [m for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite") if m != gemini_model]
+    executed_tools: list[dict] = []
+    tool_results_log: list[dict] = []
+    max_calls = int(bot_cfg.get("max_tool_calls", 3))
 
     for model_name in candidates:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         try:
-            resp = requests.post(url, json=payload, timeout=15)
-            if resp.status_code != 200:
-                logger.warning("Gemini REST 오류(%s): %s %s", model_name, resp.status_code, resp.text[:200])
-                continue
-            body = resp.json()
-            parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            answer = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-            if answer:
-                return {"answer": answer, "mode": "gemini", "model": model_name}
+            local_contents = list(contents)
+            for _ in range(max_calls + 1):
+                payload = {
+                    "systemInstruction": {"parts": [{"text": bot_cfg["system_prompt"]}]},
+                    "contents": local_contents,
+                    "generationConfig": {"temperature": bot_cfg["temperature"], "maxOutputTokens": 900},
+                }
+                if tool_decls:
+                    payload["tools"] = [{"functionDeclarations": tool_decls}]
+
+                resp = requests.post(url, json=payload, timeout=18)
+                if resp.status_code != 200:
+                    logger.warning("[AI] REST 오류(%s): %s %s", model_name, resp.status_code, resp.text[:200])
+                    break
+
+                body = resp.json()
+                cand = (body.get("candidates") or [{}])[0]
+                content = cand.get("content") or {}
+                parts = content.get("parts") or []
+                fn_calls = [p["functionCall"] for p in parts if isinstance(p, dict) and p.get("functionCall")]
+
+                if not fn_calls or len(executed_tools) >= max_calls:
+                    answer = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")).strip()
+                    if answer:
+                        return {
+                            "answer": answer,
+                            "model": model_name,
+                            "mode": "gemini",
+                            "tool_calls": executed_tools,
+                            "tool_results": tool_results_log,
+                        }
+                    break
+
+                local_contents.append(content)
+                resp_parts = []
+                for fc in fn_calls:
+                    if len(executed_tools) >= max_calls:
+                        break
+                    fn_name = fc.get("name", "")
+                    fn_args = fc.get("args") or {}
+                    executor = _TOOL_EXECUTORS.get(fn_name)
+                    if executor is None:
+                        tool_result = {"error": f"지원하지 않는 도구입니다: {fn_name}"}
+                    else:
+                        tool_result = executor(fn_args, raw_context)
+                    executed_tools.append({"name": fn_name, "args": fn_args})
+                    tool_results_log.append({"name": fn_name, "result": tool_result})
+                    resp_parts.append({
+                        "functionResponse": {
+                            "name": fn_name,
+                            "response": {"result": tool_result},
+                        }
+                    })
+                if not resp_parts:
+                    break
+                local_contents.append({"role": "user", "parts": resp_parts})
         except Exception as exc:
-            logger.warning("Gemini REST 호출 예외(%s): %s", model_name, exc)
+            logger.warning("[AI] REST 예외(%s): %s", model_name, exc)
+            continue
+
     return None
-
-
-def _format_user_context_block(user_context: Optional[Dict[str, Any]]) -> str:
-    if not isinstance(user_context, dict) or not user_context:
-        return ""
-    age = user_context.get("age")
-    retire_age = user_context.get("retire_age")
-    retire_year = user_context.get("retire_year")
-    income = user_context.get("monthly_income")
-    saving = user_context.get("monthly_saving")
-    desired = user_context.get("desired_expense")
-    nps = user_context.get("nps_monthly")
-    personal = user_context.get("personal_monthly")
-    total = user_context.get("total_monthly")
-    gap = user_context.get("gap_monthly")
-    dep = user_context.get("retire_dep")
-    shock = "인구위기 개혁 반영" if user_context.get("shock_scenario") else "현행 제도 유지"
-    timing_map = {"early": "60세 조기수령(-30%)", "normal": "65세 정상수령", "deferred": "70세 연기수령(+36%)"}
-    timing = timing_map.get(str(user_context.get("receipt_timing", "normal")), "65세 정상수령")
-
-    return (
-        "\n\n[현재 사용자의 탭 1 시뮬레이션 입력·결과 (맞춤 코칭용)]\n"
-        f"- 현재 나이: {age}세 / 은퇴 희망: {retire_age}세({retire_year}년, 은퇴 시 노년부양비 {dep}명)\n"
-        f"- 월 평균 소득: {income}만원 / 월 개인 적립액: {saving}만원 / 노후 희망 생활비: {desired}만원\n"
-        f"- 적용 조건: {shock}, {timing}\n"
-        f"- 예상 월 노후소득: 총 {total}만원 (국민연금 {nps}만원 + 개인연금 {personal}만원)\n"
-        f"- 목표 대비 과부족: {gap:+.1f}만원"
-        if isinstance(gap, (int, float))
-        else ""
-    )
-
-
-def _build_chat_system_instruction(user_context: Optional[Dict[str, Any]] = None) -> str:
-    d26 = KOSIS_DATA["by_year"][2026]
-    d50 = KOSIS_DATA["by_year"][2050]
-    d72 = KOSIS_DATA["by_year"][2072]
-    user_block = _format_user_context_block(user_context)
-    return (
-        "너는 친절하고 정확하며 이해하기 쉽게 설명하는 대한민국 국민연금·노후재무·인구구조 전문 AI 코치야.\n\n"
-        "[답변 원칙]\n"
-        "1. 사용자의 질문 의도에 직접적으로 답해라. '국민연금이 뭐야?' 같은 기초 개념 질문에는 핵심 정의, 가입 대상, 장단점 등 기초부터 명확하고 쉽게 설명해라.\n"
-        "2. 아래 [현재 사용자의 탭 1 시뮬레이션 입력·결과]가 있고 사용자가 자신의 상황, 은퇴 시점, 부족액, 수령 전략 등을 물으면 반드시 사용자의 실제 수치(나이, 은퇴연도, 예상 국민연금·개인연금, 부족/여유액)를 직접 인용해 맞춤형 코칭을 제공해라.\n"
-        "3. 질문과 관련이 있을 때만 아래 통계청(KOSIS) 장래인구추계 및 재정추계 수치를 자연스럽게 근거로 인용해라.\n"
-        "4. 가독성을 위해 핵심 요약 -> 구체적 설명(불릿 포인트, **중요 키워드** 강조) -> 실용적인 한 줄 팁 순서로 정리해라.\n"
-        "5. 개인별 정확한 가입 이력 조회가 필요한 경우에는 국민연금공단(1355)을 안내해라.\n\n"
-        "[참고용 통계 데이터 (통계청 KOSIS 장래인구추계 & 제5차 국민연금 재정계산)]\n"
-        f"- 2026년: 총인구 {d26['total_pop']:,.0f}명, 15~64세 {d26['pop_15_64']:,.0f}명({d26['ratio_15_64']}%), "
-        f"65세 이상 {d26['pop_65_plus']:,.0f}명({d26['ratio_65_plus']}%), 노년부양비 {d26['old_age_dependency']}명\n"
-        f"- 2050년: 15~64세 {d50['pop_15_64']:,.0f}명({d50['ratio_15_64']}%), "
-        f"65세 이상 {d50['pop_65_plus']:,.0f}명({d50['ratio_65_plus']}%), 노년부양비 {d50['old_age_dependency']}명\n"
-        f"- 2072년: 15~64세 {d72['pop_15_64']:,.0f}명({d72['ratio_15_64']}%), "
-        f"65세 이상 {d72['pop_65_plus']:,.0f}명({d72['ratio_65_plus']}%), 노년부양비 {d72['old_age_dependency']}명\n"
-        "- 국민연금 재정추계: 2041년 기금 정점 약 1,755조원, 2055년 기금 소진 예상(소진 후에도 부과방식으로 지급 유지)."
-        f"{user_block}"
-    )
 
 
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
-    data = request.get_json(silent=True) or {}
-    question = str(data.get("question", "")).strip()
-    history = data.get("history") or []
-    user_context = data.get("user_context") or None
-    if not question:
-        return jsonify({"error": "질문을 입력해 주세요."}), 400
+    """Gemini REST API(도구 호출 포함) 및 데이터 기반 폴백으로 설명·상담 답변을 생성한다."""
+    try:
+        data = request.get_json(silent=True) or {}
+        question = str(data.get("question", "")).strip()
+        tab = str(data.get("tab", "plan")).strip()
+        if tab not in config.CHAT_BOTS:
+            tab = "plan"
+        raw_context = data.get("context") or {}
+        history = data.get("history") or []
 
-    gemini_result = _call_gemini_rest(question, history, user_context)
-    if gemini_result is not None:
-        return jsonify(gemini_result)
+        if not question:
+            return jsonify({"error": "질문을 입력해 주세요."}), 400
 
-    return jsonify({"answer": _fallback_chat_response(question), "mode": "data_smart"})
+        compact_ctx = _compact_chat_context(tab, raw_context)
+        if not compact_ctx:
+            return jsonify({
+                "answer": "먼저 화면에서 계산을 실행해 주세요! 계산 결과가 있어야 그 숫자를 바탕으로 설명해 드릴 수 있어요."
+            })
+
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+
+        if api_key and not api_key.startswith("your_"):
+            result = _call_gemini_rest_with_tools(
+                question=question,
+                tab=tab,
+                compact_ctx=compact_ctx,
+                raw_context=raw_context,
+                history=history,
+                api_key=api_key,
+                gemini_model=gemini_model,
+            )
+            if result is not None:
+                return jsonify(result)
+
+        return jsonify({
+            "answer": _fallback_chat_response(question, tab, compact_ctx),
+            "mode": "data_smart",
+            "tool_calls": [],
+        })
+    except Exception as exc:
+        logger.exception("[ERROR] POST /api/chat 처리 중 오류: %s", exc)
+        return jsonify({"error": "AI 답변 생성 중 오류가 발생했습니다."}), 500
 
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", 5050))
-    debug = os.getenv("FLASK_DEBUG", "True").lower() == "true"
-    app.run(host="0.0.0.0", port=port, debug=debug)
+    port = int(os.getenv("PORT", 5000))
+    logger.info("[SERVER] Flask 개발 서버를 시작합니다 (http://127.0.0.1:%d)", port)
+    app.run(host="127.0.0.1", port=port, debug=True)
