@@ -348,6 +348,10 @@
               <span class="t-label-chip">은퇴 나이</span>
               <input type="number" id="retire-age-input" min="40" max="75" value="60" required />
             </label>
+            <label class="field-group field-full">
+              <span class="t-label-chip">은퇴 후 희망 월 생활비 (요즘 물가 기준, 원)</span>
+              <input type="text" inputmode="numeric" class="money-input" id="desired-living-input" value="2,500,000" required />
+            </label>
           </div>
 
           <!-- 고급 설정 (기본 펼침) -->
@@ -411,51 +415,37 @@
             </div>
           </div>
         </div>
+
+        <div class="tab2-demo-banner" id="tab2-demo-link-banner">
+          📌 인구구조 연결: 내가 65세가 되는 해의 부양 부담을 고려해 희망 생활비 대비 부족분을 꼭 확인해 보세요.
+        </div>
       </section>
 
-      <!-- 3. 생활 시뮬레이션 -->
-      <section class="card" id="life-sim-section" hidden>
+      <!-- 3. 희망 생활비 대비 부족분 & 노후 대비 (기존 STEP 3·4 통합) -->
+      <section class="card is-white-card" id="plan-section" hidden>
         <span class="step-pill">STEP 3</span>
         <div class="section-head">
-          <h2>🛒 3. 이 연금으로 누릴 수 있는 노후 생활</h2>
-          <button type="button" class="info-btn" data-caution-key="life" aria-label="주의사항 보기" aria-expanded="false">i<span class="info-dot" hidden></span></button>
-        </div>
-
-        <div class="grade-card" id="life-grade-card">
-          <div class="grade-icon" id="life-grade-icon">🏠</div>
-          <div class="grade-info">
-            <span class="grade-tag" id="life-grade-badge">-</span>
-            <h3 id="life-grade-title">-</h3>
-            <p id="life-grade-desc">-</p>
-          </div>
-        </div>
-
-        <!-- 기준선 표시 -->
-        <div class="living-benchmarks" id="living-benchmarks">
-          <div class="benchmark-row">
-            <span class="t-label-chip">최소생활비 (월 139.2만 원) 대비</span>
-            <strong id="life-min-ratio">-</strong>
-          </div>
-          <div class="benchmark-row">
-            <span class="t-label-chip">적정생활비 (월 197.6만 원)까지 부족액</span>
-            <strong id="life-adequate-shortfall">-</strong>
-          </div>
-        </div>
-
-        <!-- 6개 항목 차오르는 막대 -->
-        <div class="expense-bars" id="expense-bars"></div>
-
-        <div class="form-actions start-plan-wrap">
-          <button type="button" class="btn-primary btn-lg" id="start-plan-btn">노후계획 세워보기 start</button>
-        </div>
-      </section>
-
-      <!-- 4. 생애주기 자산계획 (버튼 클릭 시 펼쳐짐) -->
-      <section class="card is-white-card" id="plan-section" hidden>
-        <span class="step-pill">STEP 4</span>
-        <div class="section-head">
-          <h2>🌱 4. 생애주기 자산계획</h2>
+          <h2>🌱 3. 희망 월 생활비 대비 부족분 &amp; 노후 대비</h2>
           <button type="button" class="info-btn" data-caution-key="plan" aria-label="주의사항 보기" aria-expanded="false">i<span class="info-dot" hidden></span></button>
+        </div>
+
+        <!-- 국민연금 vs 희망 월 생활비 비교 박스 -->
+        <div class="desired-compare-box" id="desired-compare-box">
+          <div class="desired-compare-top">
+            <div>
+              <span class="t-label-chip">국민연금만으로 희망 생활비를 채울 수 있을까?</span>
+              <h3 id="desired-compare-headline">계산 중...</h3>
+            </div>
+            <span class="desired-gap-badge" id="desired-gap-badge">-</span>
+          </div>
+          <div class="desired-bar-track">
+            <div class="desired-bar-fill" id="desired-bar-fill" style="width: 0%"></div>
+          </div>
+          <div class="desired-compare-meta">
+            <span>예상 국민연금: <strong id="dc-nps-val">-</strong></span>
+            <span>희망 월 생활비: <strong id="dc-target-val">-</strong></span>
+            <span class="dc-ref">참고: 국민연금연구원 적정생활비 197.6만 원</span>
+          </div>
         </div>
 
         <div class="highlight-banner" id="plan-age-summary" style="margin-bottom: 14px;">
@@ -469,7 +459,7 @@
           </label>
           <label class="field-group">
             <span class="t-label-chip">은퇴 후 한 달 목표 생활비 (요즘 물가 기준, 원)</span>
-            <input type="text" inputmode="numeric" class="money-input" id="plan-target-living" value="1,976,000" />
+            <input type="text" inputmode="numeric" class="money-input" id="plan-target-living" value="2,500,000" />
           </label>
         </div>
 
@@ -674,7 +664,7 @@
 
       <!-- 탭 2 챗봇 -->
       <section class="card chat-card">
-        <span class="step-pill">STEP 5</span>
+        <span class="step-pill">STEP 4</span>
         <div class="section-head chat-mascot-head">
           <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="AI 도우미 포리" class="chat-mascot-avatar" />
           <h2>AI 도우미 포리에게 물어보기 (연금·자산계획)</h2>

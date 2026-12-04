@@ -760,10 +760,66 @@ async function handlePensionSubmit(e) {
     });
     console.log(`[PENSION] 완료: 월(오늘가치)=${data.monthly_pension_present}, 월(명목)=${data.monthly_pension_nominal}`);
 
-    await fetchLifeSimulation(data.monthly_pension_present, data.monthly_pension_nominal);
+    // 인구구조 연결 배너 업데이트
+    const demoBanner = document.getElementById("tab2-demo-link-banner");
+    if (demoBanner && state.populationData && Array.isArray(state.populationData.series)) {
+      const targetYear = data.pension_start_year;
+      const matched = state.populationData.series.find((s) => s.year === targetYear) || state.populationData.series[state.populationData.series.length - 1];
+      if (matched) {
+        const per10 = (matched.old_age_dependency_ratio / 10).toFixed(1);
+        demoBanner.innerHTML =
+          `📌 <strong>인구구조 연결:</strong> 내가 65세가 되는 <strong>${matched.year}년</strong>에는 청년 10명이 어르신 <strong>${per10}명</strong>을 부양하고, 기금 소진(2071년) 부담이 커져 희망 생활비 대비 부족분을 꼭 채워야 해요.`;
+      }
+    }
+
+    // STEP 1 희망 월 생활비 -> STEP 3 목표 생활비 동기화 & 즉시 통합 STEP 3 표시
+    const desiredInput = document.getElementById("desired-living-input");
+    const planTargetInput = document.getElementById("plan-target-living");
+    const desiredVal = desiredInput ? parseMoney(desiredInput.value) : 2500000;
+    if (planTargetInput && desiredVal > 0) {
+      planTargetInput.value = Number(desiredVal).toLocaleString("ko-KR");
+    }
+    renderDesiredComparison(data.monthly_pension_present, desiredVal || 2500000);
+
+    const planSec = document.getElementById("plan-section");
+    if (planSec) {
+      planSec.hidden = false;
+      await fetchReturns();
+      await fetchPlan({ animateChange: false });
+    }
   } catch (err) {
     console.error("[ERROR] 연금 계산 실패:", err);
     alert(err.message);
+  }
+}
+
+function renderDesiredComparison(pensionMonthlyPresent, desiredMonthly) {
+  const target = Math.max(1, Number(desiredMonthly) || 2500000);
+  const nps = Math.max(0, Number(pensionMonthlyPresent) || 0);
+  const diff = nps - target;
+  const pct = Math.min(100, Math.round((nps / target) * 100));
+
+  const headlineEl = document.getElementById("desired-compare-headline");
+  const badgeEl = document.getElementById("desired-gap-badge");
+  const fillEl = document.getElementById("desired-bar-fill");
+  const npsEl = document.getElementById("dc-nps-val");
+  const targetEl = document.getElementById("dc-target-val");
+  if (!headlineEl || !badgeEl || !fillEl) return;
+
+  if (npsEl) npsEl.textContent = fmtManWon(nps);
+  if (targetEl) targetEl.textContent = fmtManWon(target);
+  fillEl.style.width = `${pct}%`;
+
+  if (diff >= 0) {
+    headlineEl.textContent = `희망 생활비(${fmtManWon(target)})를 국민연금만으로 채울 수 있어요!`;
+    badgeEl.textContent = `월 +${fmtManWon(diff)} 여유`;
+    badgeEl.classList.add("is-surplus");
+    fillEl.classList.remove("is-short");
+  } else {
+    headlineEl.textContent = `희망 생활비보다 매달 ${fmtManWon(Math.abs(diff))}이 부족해요`;
+    badgeEl.textContent = `월 ${fmtManWon(Math.abs(diff))} 부족 (${pct}% 충당)`;
+    badgeEl.classList.remove("is-surplus");
+    fillEl.classList.add("is-short");
   }
 }
 
@@ -1690,19 +1746,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     setVal("start-age-input", "27");
     setVal("salary-input", "3,500,000");
     setVal("retire-age-input", "60");
+    setVal("desired-living-input", "2,500,000");
     setVal("wage-growth-input", "3.4");
     setVal("inflation-input", "2.0");
     setVal("plan-current-assets", "10,000,000");
-    setVal("plan-target-living", "1,976,000");
+    setVal("plan-target-living", "2,500,000");
     setVal("plan-saving-slider", "300000");
     const savingDisp = document.getElementById("plan-saving-display");
     if (savingDisp) savingDisp.textContent = "300,000원";
     setVal("w-deposit", "40");
     setVal("w-bond", "20");
     setVal("w-stock", "40");
-    if (typeof updateWeightLabels === "function") updateWeightLabels();
+    updateWeightValueLabels();
+    document.querySelectorAll(".preset-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.d === "40" && b.dataset.b === "20" && b.dataset.s === "40");
+    });
 
-    ["pension-result-section", "life-sim-section", "plan-section", "plan-dirty-bar", "crisis-summary"].forEach((id) => {
+    ["pension-result-section", "plan-section", "plan-dirty-bar", "crisis-summary"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.hidden = true;
     });
@@ -1822,14 +1882,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   // 탭2: 연금 계산 폼
   document.getElementById("pension-form").addEventListener("submit", handlePensionSubmit);
 
-  // [노후계획 세워보기 start] 버튼 (처음 계산: 변화량 배지 없음)
-  document.getElementById("start-plan-btn").addEventListener("click", async () => {
-    const planSec = document.getElementById("plan-section");
-    planSec.hidden = false;
-    await fetchReturns();
-    await fetchPlan({ animateChange: false });
-    planSec.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
+  // [노후계획 세워보기 start] 버튼 (통합으로 제거된 경우 안전 처리)
+  const startPlanBtn = document.getElementById("start-plan-btn");
+  if (startPlanBtn) {
+    startPlanBtn.addEventListener("click", async () => {
+      const planSec = document.getElementById("plan-section");
+      planSec.hidden = false;
+      await fetchReturns();
+      await fetchPlan({ animateChange: false });
+      planSec.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
 
   // 월 저축 슬라이더 & 입력 변경 -> 바로 바꾸지 않고 '결과 다시 계산하기' 버튼 표시
   document.getElementById("plan-saving-slider").addEventListener("input", (e) => {
@@ -1881,8 +1944,14 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // [결과 다시 계산하기] 버튼 -> /api/plan 재호출 + 카운트/변화량 배지/테두리 강조
   document.getElementById("recalc-plan-btn").addEventListener("click", async () => {
-    showMascotToast("생애주기 자산을 다시 계산하고 있어요!");
+    showMascotToast("포리가 생애주기 자산을 다시 계산하고 있어요!");
     try {
+      const targetVal = parseMoney(document.getElementById("plan-target-living")?.value);
+      const desiredInput = document.getElementById("desired-living-input");
+      if (desiredInput && targetVal > 0) desiredInput.value = Number(targetVal).toLocaleString("ko-KR");
+      if (state.pensionData && targetVal > 0) {
+        renderDesiredComparison(state.pensionData.monthly_pension_present, targetVal);
+      }
       await fetchPlan({ animateChange: true });
     } finally {
       hideMascotToast();
