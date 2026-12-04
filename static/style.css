@@ -2727,3 +2727,70 @@ button {
 .tl-dot.tl-work { background: #16A34A; }
 .tl-dot.tl-wait { background: #94A3B8; }
 .tl-dot.tl-pension { background: #22C55E; }
+
+
+/* 투자 성향 원클릭 프리셋 & 세부 비중 접기 */
+.preset-btns {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 11px 8px;
+  border-radius: 14px;
+  border: 1.5px solid #D1FAE5;
+  background: #FFFFFF;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.2s ease;
+}
+.preset-btn:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+}
+.preset-btn.active {
+  background: #ECFDF5;
+  border-color: var(--primary);
+  box-shadow: 0 4px 12px rgba(22, 163, 74, 0.16);
+}
+.preset-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #14532D;
+}
+.preset-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748B;
+}
+.preset-btn.active .preset-sub {
+  color: #15803D;
+}
+
+.weight-advanced-collapse {
+  border-top: 1px dashed #CBD5E1;
+  padding-top: 10px;
+}
+.weight-advanced-collapse summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #475569;
+  list-style: none;
+}
+.weight-advanced-collapse summary::-webkit-details-marker {
+  display: none;
+}
+.weight-advanced-collapse[open] summary {
+  margin-bottom: 10px;
+}
+@media (max-width: 640px) {
+  .preset-btns {
+    grid-template-columns: 1fr;
+  }
+}

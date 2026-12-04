@@ -464,11 +464,11 @@
 
         <div class="form-grid">
           <label class="field-group">
-            <span class="t-label-chip">현재 모아둔 자산 (원)</span>
+            <span class="t-label-chip">지금 모아둔 돈 (원)</span>
             <input type="text" inputmode="numeric" class="money-input" id="plan-current-assets" value="10,000,000" />
           </label>
           <label class="field-group">
-            <span class="t-label-chip">목표 노후 월 생활비 (오늘 가치, 원)</span>
+            <span class="t-label-chip">은퇴 후 한 달 목표 생활비 (요즘 물가 기준, 원)</span>
             <input type="text" inputmode="numeric" class="money-input" id="plan-target-living" value="1,976,000" />
           </label>
         </div>
@@ -476,35 +476,54 @@
         <!-- 월 저축 슬라이더 -->
         <div class="slider-wrap">
           <div class="slider-header">
-            <span class="t-label-chip">월 추가 저축액 (아래 자산 비중대로 나눠 투자)</span>
+            <span class="t-label-chip">매달 추가로 저축·투자할 금액</span>
             <strong id="plan-saving-display">300,000원</strong>
           </div>
           <input type="range" id="plan-saving-slider" min="0" max="3000000" step="50000" value="300000" />
         </div>
 
-        <!-- 자산 비중 슬라이더 3개 (합계 100% 유지) -->
+        <!-- 투자 성향 원클릭 선택 + 세부 비중 접기 -->
         <div class="weights-box">
           <div class="weights-header">
-            <h3>자산 배분 비중 (합계 100% 유지)</h3>
-            <span class="portfolio-return-badge">포트폴리오 기대수익률: <strong id="portfolio-return-pct">-</strong></span>
+            <h3>나의 투자 성향 고르기</h3>
+            <span class="portfolio-return-badge">예상 연 수익률: <strong id="portfolio-return-pct">-</strong></span>
           </div>
-          <div class="weight-sliders" id="weight-sliders">
-            <div class="weight-row">
-              <label for="w-deposit">예금</label>
-              <input type="range" id="w-deposit" class="weight-slider" data-asset="deposit" min="0" max="100" value="40" />
-              <span class="weight-val" id="w-deposit-val">40% · 월 120,000원</span>
-            </div>
-            <div class="weight-row">
-              <label for="w-bond">채권</label>
-              <input type="range" id="w-bond" class="weight-slider" data-asset="bond" min="0" max="100" value="20" />
-              <span class="weight-val" id="w-bond-val">20% · 월 60,000원</span>
-            </div>
-            <div class="weight-row">
-              <label for="w-stock">주식</label>
-              <input type="range" id="w-stock" class="weight-slider" data-asset="stock" min="0" max="100" value="40" />
-              <span class="weight-val" id="w-stock-val">40% · 월 120,000원</span>
-            </div>
+
+          <div class="preset-btns" id="preset-btns" role="group" aria-label="투자 성향 선택">
+            <button type="button" class="preset-btn" data-d="70" data-b="20" data-s="10">
+              <span class="preset-title">🐢 안정형</span>
+              <span class="preset-sub">원금 보호 중심</span>
+            </button>
+            <button type="button" class="preset-btn active" data-d="40" data-b="20" data-s="40">
+              <span class="preset-title">⚖️ 균형형</span>
+              <span class="preset-sub">안정 + 성장 균형</span>
+            </button>
+            <button type="button" class="preset-btn" data-d="10" data-b="20" data-s="70">
+              <span class="preset-title">🚀 공격형</span>
+              <span class="preset-sub">주식 수익 중심</span>
+            </button>
           </div>
+
+          <details class="weight-advanced-collapse">
+            <summary>⚙️ 세부 비중(%) 직접 조절하기</summary>
+            <div class="weight-sliders" id="weight-sliders">
+              <div class="weight-row">
+                <label for="w-deposit">예금</label>
+                <input type="range" id="w-deposit" class="weight-slider" data-asset="deposit" min="0" max="100" value="40" />
+                <span class="weight-val" id="w-deposit-val">40% · 월 120,000원</span>
+              </div>
+              <div class="weight-row">
+                <label for="w-bond">채권</label>
+                <input type="range" id="w-bond" class="weight-slider" data-asset="bond" min="0" max="100" value="20" />
+                <span class="weight-val" id="w-bond-val">20% · 월 60,000원</span>
+              </div>
+              <div class="weight-row">
+                <label for="w-stock">주식</label>
+                <input type="range" id="w-stock" class="weight-slider" data-asset="stock" min="0" max="100" value="40" />
+                <span class="weight-val" id="w-stock-val">40% · 월 120,000원</span>
+              </div>
+            </div>
+          </details>
         </div>
 
         <!-- 조건 변경 안내 + 재계산 버튼 -->

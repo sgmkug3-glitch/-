@@ -1847,9 +1847,33 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!document.getElementById("plan-section").hidden) markPlanDirty();
   });
 
+  // 투자 성향 프리셋 버튼 클릭 -> 비중 세팅 + 즉시 재계산
+  document.querySelectorAll(".preset-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("w-deposit").value = btn.dataset.d;
+      document.getElementById("w-bond").value = btn.dataset.b;
+      document.getElementById("w-stock").value = btn.dataset.s;
+      updateWeightValueLabels();
+      document.querySelectorAll(".weight-slider").forEach((s) => {
+        s.style.setProperty("--range-pct", `${Number(s.value || 0)}%`);
+      });
+      if (!document.getElementById("plan-section").hidden) {
+        showMascotToast("포리가 성향에 맞춰 계산하고 있어요!");
+        try {
+          await fetchPlan({ animateChange: true });
+        } finally {
+          hideMascotToast();
+        }
+      }
+    });
+  });
+
   // 자산 비중 슬라이더 3개 -> 비중 숫자만 즉시 갱신 + 재계산 버튼 표시
   document.querySelectorAll(".weight-slider").forEach((slider) => {
     slider.addEventListener("input", (e) => {
+      document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
       balanceWeightSliders(e.target.dataset.asset);
       if (!document.getElementById("plan-section").hidden) markPlanDirty();
     });
