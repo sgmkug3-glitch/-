@@ -14,7 +14,7 @@
     <header class="top-header">
       <div class="brand-wrap">
         <div class="brand-logo-row">
-          <span class="brand-logo" aria-hidden="true">🌱</span>
+          <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="연금 체력 연구소 마스코트" class="brand-logo-img" />
           <div class="brand-title-group">
             <h1 class="brand-title t-app-title">연금 체력 연구소</h1>
             <p class="brand-subtitle t-app-sub">KOSIS·보건복지부 공식 데이터 × 국민연금 시뮬레이터</p>
@@ -273,8 +273,9 @@
       <!-- 탭 1 챗봇 -->
       <section class="card chat-card">
         <span class="step-pill">STEP 4</span>
-        <div class="section-head">
-          <h2>🤖 AI 도우미에게 물어보기 (인구구조)</h2>
+        <div class="section-head chat-mascot-head">
+          <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="AI 도우미 마스코트" class="chat-mascot-avatar" />
+          <h2>AI 도우미에게 물어보기 (인구구조)</h2>
           <button type="button" class="info-btn" data-caution-key="chat" aria-label="주의사항 보기" aria-expanded="false">i<span class="info-dot" hidden></span></button>
         </div>
         <div class="chat-messages" id="chat-messages-1">
@@ -638,8 +639,9 @@
       <!-- 탭 2 챗봇 -->
       <section class="card chat-card">
         <span class="step-pill">STEP 5</span>
-        <div class="section-head">
-          <h2>🤖 AI 도우미에게 물어보기 (연금·자산계획)</h2>
+        <div class="section-head chat-mascot-head">
+          <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="AI 도우미 마스코트" class="chat-mascot-avatar" />
+          <h2>AI 도우미에게 물어보기 (연금·자산계획)</h2>
           <button type="button" class="info-btn" data-caution-key="chat" aria-label="주의사항 보기" aria-expanded="false">i<span class="info-dot" hidden></span></button>
         </div>
         <div class="chat-messages" id="chat-messages-2">
