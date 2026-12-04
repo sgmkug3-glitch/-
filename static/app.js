@@ -1716,11 +1716,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const chat1 = document.getElementById("chat-messages-1");
     if (chat1) {
-      chat1.innerHTML = `<div class="chat-bubble bot">${birthYearVal}년생 기준으로 <strong>그룩</strong>과 새롭게 시작할게요! 현재 보고 계신 인구 추계 숫자를 바탕으로 궁금한 점을 쉽게 설명해 드릴게요.</div>`;
+      chat1.innerHTML = `<div class="chat-bubble bot">${birthYearVal}년생 기준으로 <strong>포리</strong>와 새롭게 시작할게요! 현재 보고 계신 인구 추계 숫자를 바탕으로 궁금한 점을 쉽게 설명해 드릴게요.</div>`;
     }
     const chat2 = document.getElementById("chat-messages-2");
     if (chat2) {
-      chat2.innerHTML = `<div class="chat-bubble bot">${birthYearVal}년생 기준으로 <strong>그룩</strong>과 노후 설계를 새로 시작할게요! 먼저 위에서 내 예상 연금을 계산한 뒤 궁금한 점을 물어보세요.</div>`;
+      chat2.innerHTML = `<div class="chat-bubble bot">${birthYearVal}년생 기준으로 <strong>포리</strong>와 노후 설계를 새로 시작할게요! 먼저 위에서 내 예상 연금을 계산한 뒤 궁금한 점을 물어보세요.</div>`;
     }
   }
 
@@ -1925,7 +1925,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 });
 
-function showMascotToast(text = "그룩이 열심히 계산하고 있어요!") {
+function showMascotToast(text = "포리가 열심히 계산하고 있어요!") {
   const toast = document.getElementById("mascot-toast");
   const label = document.getElementById("mascot-toast-text");
   if (label) label.textContent = text;
