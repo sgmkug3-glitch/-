@@ -966,11 +966,13 @@ def _call_gemini_rest_with_tools(
             if isinstance(h, dict) and h.get("role") in ("user", "model") and h.get("text"):
                 contents.append({"role": h["role"], "parts": [{"text": str(h["text"])}]})
 
-    user_prompt = (
-        f"[현재 화면 입력 및 계산 요약 JSON]\n{json.dumps(compact_ctx, ensure_ascii=False)}\n\n"
-        f"[사용자 질문]\n{question}"
+    # 화면 계산 요약 JSON은 systemInstruction에 참고 맥락으로 넣어 후속 질문("구체적으로 알려줘")이 직전 대화를 끊지 않게 한다.
+    system_text = (
+        f"{bot_cfg['system_prompt']}\n\n"
+        f"[참고용 현재 화면 입력 및 계산 요약 JSON (사용자 본인 결과 질문 시에만 인용)]\n"
+        f"{json.dumps(compact_ctx, ensure_ascii=False)}"
     )
-    contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+    contents.append({"role": "user", "parts": [{"text": question}]})
 
     candidates = [gemini_model] + [m for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite") if m != gemini_model]
     executed_tools: list[dict] = []
@@ -983,7 +985,7 @@ def _call_gemini_rest_with_tools(
             local_contents = list(contents)
             for _ in range(max_calls + 1):
                 payload = {
-                    "systemInstruction": {"parts": [{"text": bot_cfg["system_prompt"]}]},
+                    "systemInstruction": {"parts": [{"text": system_text}]},
                     "contents": local_contents,
                     "generationConfig": {"temperature": bot_cfg["temperature"], "maxOutputTokens": 900},
                 }
