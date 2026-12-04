@@ -814,7 +814,10 @@ async function fetchLifeSimulation(monthlyPresent, monthlyNominal) {
     barsEl.innerHTML = "";
     data.items.forEach((it) => {
       const icon = EXPENSE_ICONS[it.key] || "📌";
-      const partialCls = it.fulfillment_pct < 100 ? " is-partial" : "";
+      const isCovered = it.covered_amount >= it.target_amount;
+      const amountText = isCovered
+        ? `월 ${fmtWon(it.target_amount)} (적정 생활비 전액 충당)`
+        : `월 ${fmtWon(it.covered_amount)} / 적정 ${fmtWon(it.target_amount)}`;
       const row = document.createElement("div");
       row.className = "list-row";
       row.innerHTML = `
@@ -822,17 +825,11 @@ async function fetchLifeSimulation(monthlyPresent, monthlyNominal) {
           <span class="list-row-icon" aria-hidden="true">${icon}</span>
           <div class="list-row-body">
             <div class="list-row-title">${it.label} (${it.ratio_pct}%)</div>
-            <div class="list-row-amount">${fmtWon(it.covered_amount)} / ${fmtWon(it.target_amount)} (${it.fulfillment_pct}%)</div>
-            <div class="expense-track">
-              <div class="expense-fill${partialCls}" style="width: 0%"></div>
-            </div>
+            <div class="list-row-amount">${amountText}</div>
           </div>
         </div>
       `;
       barsEl.appendChild(row);
-      requestAnimationFrame(() => {
-        row.querySelector(".expense-fill").style.width = `${Math.min(100, it.fulfillment_pct)}%`;
-      });
     });
 
     console.log(`[LIFE] 완료: grade=${data.grade}, min_ratio=${data.min_living_ratio_pct}%`);
