@@ -2502,3 +2502,51 @@ button {
   border-radius: 5px;
   font-size: 0.92em;
 }
+
+
+/* STEP 4 가독성 개선: 입력/결과 구분선 & 자산 상세 접이식 패널 */
+.plan-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0 16px;
+}
+.plan-section-divider::before,
+.plan-section-divider::after {
+  content: "";
+  flex: 1;
+  height: 1.5px;
+  background: #E2E8F0;
+}
+.plan-section-divider span {
+  font-size: 13px;
+  font-weight: 800;
+  color: #1E293B;
+  background: #F1F5F9;
+  padding: 5px 14px;
+  border-radius: 999px;
+}
+
+.asset-details-collapse {
+  margin: 12px 0 14px;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  background: #F8FAFC;
+  padding: 10px 14px;
+}
+.asset-details-collapse summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: #334155;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.asset-details-collapse summary::-webkit-details-marker {
+  display: none;
+}
+.asset-details-collapse[open] summary {
+  margin-bottom: 12px;
+}

@@ -495,6 +495,10 @@
           <button type="button" class="btn-recalc" id="recalc-plan-btn">결과 다시 계산하기</button>
         </div>
 
+        <div class="plan-section-divider">
+          <span>📊 시뮬레이션 결과 요약</span>
+        </div>
+
         <!-- 노후 자금 방정식 가로 막대 -->
         <div class="equation-box" id="equation-box">
           <div class="equation-header">
@@ -534,8 +538,11 @@
           </div>
         </div>
 
-        <!-- 자산 카드 3개 (연평균 수익률 + 은퇴 시 자산 금액) -->
-        <div class="asset-cards-grid" id="asset-cards-grid"></div>
+        <!-- 자산 카드 3개 (접이식 상세 보기) -->
+        <details class="asset-details-collapse" id="asset-details-collapse">
+          <summary>💼 자산별 상세 수익 보기 (예금 · 채권 · 주식)</summary>
+          <div class="asset-cards-grid" id="asset-cards-grid"></div>
+        </details>
 
         <!-- 60~65세 공백 기간 강조 카드 + 결과 요약 -->
         <div class="plan-summary-grid plan-summary-grid-2">

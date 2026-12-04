@@ -1066,11 +1066,24 @@ const pensionStartLinePlugin = {
     ctx.stroke();
 
     const man = Math.round((opts.pensionPresent || 0) / 10000).toLocaleString("ko-KR");
-    const labelText = `연금 시작 · 월 ${man}만 원(오늘 가치)`;
-    ctx.fillStyle = "#00A862";
-    ctx.font = 'bold 11px "Pretendard", sans-serif';
-    ctx.textAlign = x > chartArea.right - 140 ? "right" : "center";
-    ctx.fillText(labelText, x, chartArea.top + 14);
+    const labelText = `연금 시작 · 월 ${man}만 원`;
+    ctx.font = '700 11px "Pretendard", sans-serif';
+    const textW = ctx.measureText(labelText).width;
+    const boxW = textW + 14;
+    const boxH = 22;
+    const boxX = Math.min(Math.max(x - boxW / 2, chartArea.left + 4), chartArea.right - boxW - 4);
+    const boxY = chartArea.top + 6;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+    ctx.strokeStyle = "#00C471";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#00874E";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(labelText, boxX + boxW / 2, boxY + boxH / 2);
     ctx.restore();
   },
   afterRender(chart, _args, opts) {
@@ -1149,7 +1162,7 @@ function renderPlanChart(planData) {
       scales: {
         x: {
           grid: { color: "#EEF0F3" },
-          ticks: { font: { size: 12, weight: "500" }, color: "#6B7684" },
+          ticks: { maxTicksLimit: 11, font: { size: 12, weight: "500" }, color: "#6B7684" },
           title: { display: true, text: "나이 (세)", font: { size: 12, weight: "500" }, color: "#6B7684" },
         },
         y: {
@@ -1172,7 +1185,7 @@ function renderPlanChart(planData) {
 function renderRetirementEquation(eq) {
   if (!eq) return;
   document.getElementById("eq-needed-total").textContent = fmtEokMan(eq.needed_total_present);
-  document.getElementById("pension-total-present").textContent = fmtWon(eq.pension_total_present);
+  document.getElementById("pension-total-present").textContent = fmtEokMan(eq.pension_total_present);
   document.getElementById("pension-total-sub").textContent =
     `${eq.pension_start_age}세부터 수령 · ${eq.life_expectancy}세까지 ${eq.pension_years}년`;
 
@@ -1312,7 +1325,7 @@ async function fetchPlan(options = {}) {
         flashCard(document.getElementById("plan-depletion-card"));
       }
     } else {
-      totalEl.textContent = fmtWon(data.at_retire_balance_present);
+      totalEl.textContent = fmtEokMan(data.at_retire_balance_present);
       reqEl.textContent = fmtWon(data.required_monthly_saving);
     }
 
