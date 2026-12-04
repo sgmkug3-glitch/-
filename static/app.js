@@ -1149,15 +1149,23 @@ function balanceWeightSliders(changedKey) {
 }
 
 function updateWeightValueLabels() {
-  const saving = Number(document.getElementById("plan-saving-slider").value) || 0;
+  const sliderEl = document.getElementById("plan-saving-slider");
+  if (!sliderEl) return;
+  const saving = Number(sliderEl.value) || 0;
   ASSET_KEYS.forEach((k) => {
-    const pct = Number(document.getElementById(`w-${k}`).value) || 0;
+    const inputEl = document.getElementById(`w-${k}`);
+    const valEl = document.getElementById(`w-${k}-val`);
+    if (!inputEl || !valEl) return;
+    const pct = Number(inputEl.value) || 0;
     const amt = Math.round((saving * pct) / 100);
-    document.getElementById(`w-${k}-val`).textContent = `${pct}% · 월 ${fmtWon(amt)}`;
+    valEl.textContent = `${pct}% · 월 ${fmtWon(amt)}`;
   });
 }
 
 function getWeightsFromUi() {
+  if (!document.getElementById("w-deposit")) {
+    return (state.selectedStrategy && state.selectedStrategy.weights) || { deposit: 40, bond: 20, stock: 40 };
+  }
   const weights = {};
   ASSET_KEYS.forEach((k) => {
     weights[k] = Number(document.getElementById(`w-${k}`).value);
@@ -1786,6 +1794,12 @@ async function fetchCautions() {
  * 초기화
  * ========================================================================== */
 document.addEventListener("DOMContentLoaded", async () => {
+  const hideSplashLoader = () => {
+    const loader = document.getElementById("mascot-loader");
+    if (loader) loader.classList.add("is-hidden");
+  };
+  setTimeout(hideSplashLoader, 1500);
+
   console.log("[PAGE] 내 노후 연금 시뮬레이터 초기화 시작");
   initInfoPopovers();
   bindMoneyInputs();
@@ -2067,10 +2081,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     el.addEventListener("input", observerRangeSync);
   });
 
-  await fetchPopulation();
-  const loader = document.getElementById("mascot-loader");
-  if (loader) {
-    setTimeout(() => loader.classList.add("is-hidden"), 650);
+  try {
+    await fetchPopulation();
+  } finally {
+    setTimeout(hideSplashLoader, 450);
   }
 });
 
