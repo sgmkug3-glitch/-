@@ -1042,7 +1042,22 @@ function renderLifecycleTimeline(planData, chart) {
   }
 
   bar.innerHTML = segments
-    .map((s) => `<div class="tl-seg ${s.cls}" style="width: ${(s.years / totalSpan) * 100}%" title="${s.label}">${s.label}</div>`)
+    .map((s) => {
+      const pct = (s.years / totalSpan) * 100;
+      const innerText = pct >= 18 ? s.label : pct >= 7 ? s.cls === "tl-wait" ? "대기" : `${s.years}년` : "";
+      return `<div class="tl-seg ${s.cls}" style="width: ${pct}%" title="${s.label}">${innerText}</div>`;
+    })
+    .join("");
+
+  let legend = document.getElementById("lifecycle-legend");
+  if (!legend) {
+    legend = document.createElement("div");
+    legend.id = "lifecycle-legend";
+    legend.className = "lifecycle-legend";
+    wrap.appendChild(legend);
+  }
+  legend.innerHTML = segments
+    .map((s) => `<span class="tl-leg-item"><i class="tl-dot ${s.cls}"></i>${s.label}</span>`)
     .join("");
 }
 

@@ -2698,3 +2698,30 @@ button {
   from { opacity: 0; transform: translate(-50%, 14px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
+
+
+/* 생애주기 타임라인 바 범례 (좁은 구간 글자 잘림 방지) */
+.lifecycle-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+.tl-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.tl-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.tl-dot.tl-work { background: #16A34A; }
+.tl-dot.tl-wait { background: #94A3B8; }
+.tl-dot.tl-pension { background: #22C55E; }
