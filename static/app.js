@@ -772,19 +772,16 @@ async function handlePensionSubmit(e) {
       }
     }
 
-    // STEP 1 희망 월 생활비 -> STEP 3 목표 생활비 동기화 & 즉시 통합 STEP 3 표시
+    // STEP 1 희망 월 생활비 -> 통합 STEP 3 부족분 목표 & 성향별 전략 렌더링
     const desiredInput = document.getElementById("desired-living-input");
-    const planTargetInput = document.getElementById("plan-target-living");
-    const desiredVal = desiredInput ? parseMoney(desiredInput.value) : 2500000;
-    if (planTargetInput && desiredVal > 0) {
-      planTargetInput.value = Number(desiredVal).toLocaleString("ko-KR");
-    }
-    renderDesiredComparison(data.monthly_pension_present, desiredVal || 2500000);
+    const desiredVal = desiredInput ? parseMoney(desiredInput.value) || 2500000 : 2500000;
+    renderDesiredComparison(data.monthly_pension_present, desiredVal);
 
     const planSec = document.getElementById("plan-section");
     if (planSec) {
       planSec.hidden = false;
       await fetchReturns();
+      renderShortfallGoalAndStrategies(data.monthly_pension_present, desiredVal);
       await fetchPlan({ animateChange: false });
     }
   } catch (err) {
@@ -821,6 +818,124 @@ function renderDesiredComparison(pensionMonthlyPresent, desiredMonthly) {
     badgeEl.classList.remove("is-surplus");
     fillEl.classList.add("is-short");
   }
+}
+
+const STRATEGY_PRESETS = [
+  {
+    id: "safe",
+    icon: "🐢",
+    name: "안정형",
+    desc: "예금 70 · 채권 20 · 주식 10",
+    note: "원금 손실 걱정이 적지만 월 저축액이 가장 커요",
+    weights: { deposit: 70, bond: 20, stock: 10 },
+  },
+  {
+    id: "balanced",
+    icon: "⚖️",
+    name: "균형형",
+    desc: "예금 40 · 채권 20 · 주식 40",
+    note: "안정성과 수익률의 균형을 맞춘 추천 전략",
+    weights: { deposit: 40, bond: 20, stock: 40 },
+  },
+  {
+    id: "aggressive",
+    icon: "🚀",
+    name: "공격형",
+    desc: "예금 10 · 채권 20 · 주식 70",
+    note: "월 부담은 가장 적지만 시장 변동성을 견뎌야 해요",
+    weights: { deposit: 10, bond: 20, stock: 70 },
+  },
+];
+
+function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly) {
+  const birthYear = Number(document.getElementById("pension-birth-year").value || 2005);
+  const currentAge = Math.max(18, 2026 - birthYear);
+  const retireAge = Number(document.getElementById("retire-age-input").value || 60);
+  const pensionStartAge = state.pensionData?.pension_start_age || 65;
+  const yearsAfterPension = Math.max(1, 90 - pensionStartAge);
+  const monthsToRetire = Math.max(12, (retireAge - currentAge) * 12);
+
+  const shortfallMonthly = Math.max(0, Math.round(desiredMonthly - pensionMonthlyPresent));
+  const goalAmount = shortfallMonthly * yearsAfterPension * 12;
+
+  const formulaEl = document.getElementById("sg-formula-text");
+  const targetEl = document.getElementById("sg-target-amount");
+  const subEl = document.getElementById("sg-sub-text");
+  if (formulaEl && targetEl && subEl) {
+    if (shortfallMonthly > 0) {
+      formulaEl.textContent = `매달 부족분 ${fmtManWon(shortfallMonthly)} × ${yearsAfterPension}년(90세까지) × 12개월`;
+      targetEl.textContent = fmtEokMan(goalAmount);
+      subEl.textContent = `은퇴(${retireAge}세) 전까지 약 ${fmtEokMan(goalAmount)}을 모으기 위한 성향별 월 저축액입니다.`;
+    } else {
+      formulaEl.textContent = `국민연금만으로 희망 생활비를 100% 충당해요!`;
+      targetEl.textContent = "추가 부족 없음";
+      subEl.textContent = "여유 자금(예: 월 30만 원 기준)을 성향별로 모았을 때 은퇴 자금 변화를 비교해 보세요.";
+    }
+  }
+
+  const assets = state.returnsData?.assets || {
+    deposit: { cagr_pct: 2.85 },
+    bond: { cagr_pct: 3.36 },
+    stock: { cagr_pct: 5.74 },
+  };
+  const inflationPct = Number(document.getElementById("inflation-input")?.value || 2.0);
+  const calcTarget = shortfallMonthly > 0 ? goalAmount : 300000 * monthsToRetire;
+
+  if (!state.selectedStrategy) {
+    state.selectedStrategy = { id: "balanced", weights: { deposit: 40, bond: 20, stock: 40 }, monthlySaving: 300000 };
+  }
+
+  const grid = document.getElementById("strategy-cards-grid");
+  if (!grid) return;
+
+  grid.innerHTML = STRATEGY_PRESETS.map((p) => {
+    const nomPct =
+      (p.weights.deposit * assets.deposit.cagr_pct +
+        p.weights.bond * assets.bond.cagr_pct +
+        p.weights.stock * assets.stock.cagr_pct) /
+      100;
+    const realAnnual = Math.max(0.002, (nomPct - inflationPct) / 100);
+    const rMonth = realAnnual / 12;
+    const factor = (Math.pow(1 + rMonth, monthsToRetire) - 1) / rMonth;
+    const neededMonthly = shortfallMonthly > 0 ? Math.round(calcTarget / factor) : 300000;
+    const totalPrincipal = neededMonthly * monthsToRetire;
+    const isActive = state.selectedStrategy.id === p.id;
+    if (isActive) {
+      state.selectedStrategy.weights = p.weights;
+      state.selectedStrategy.monthlySaving = neededMonthly;
+    }
+    return `
+      <button type="button" class="strategy-card${isActive ? " active" : ""}" data-id="${p.id}" data-saving="${neededMonthly}">
+        <div class="sc-top">
+          <span class="sc-name">${p.icon} ${p.name}</span>
+          <span class="sc-rate">연 ${nomPct.toFixed(2)}%</span>
+        </div>
+        <div class="sc-mix">${p.desc}</div>
+        <div class="sc-monthly">월 <strong>${fmtManWon(neededMonthly)}</strong> 저축</div>
+        <div class="sc-principal">은퇴까지 원금 ${fmtEokMan(totalPrincipal)}</div>
+        <p class="sc-note">${p.note}</p>
+      </button>
+    `;
+  }).join("");
+
+  grid.querySelectorAll(".strategy-card").forEach((card) => {
+    card.addEventListener("click", async () => {
+      const preset = STRATEGY_PRESETS.find((x) => x.id === card.dataset.id);
+      if (!preset) return;
+      state.selectedStrategy = {
+        id: preset.id,
+        weights: preset.weights,
+        monthlySaving: Number(card.dataset.saving || 300000),
+      };
+      grid.querySelectorAll(".strategy-card").forEach((c) => c.classList.toggle("active", c === card));
+      showMascotToast(`포리가 ${preset.name} 전략으로 그래프를 그리고 있어요!`);
+      try {
+        await fetchPlan({ animateChange: false });
+      } finally {
+        hideMascotToast();
+      }
+    });
+  });
 }
 
 async function fetchLifeSimulation(monthlyPresent, monthlyNominal) {
@@ -1303,23 +1418,22 @@ function renderRetirementEquation(eq) {
 }
 
 async function fetchPlan(options = {}) {
-  const { animateChange = false } = options;
-  const prevPlan = state.planData;
   const birthYear = Number(document.getElementById("pension-birth-year").value);
   const current_age = Math.max(18, 2026 - birthYear);
   const retire_age = Number(document.getElementById("retire-age-input").value);
   document.getElementById("plan-age-summary").innerHTML =
     `적용 나이: 현재 <strong>${current_age}세</strong> (${birthYear}년생) → 은퇴 <strong>${retire_age}세</strong> · <strong>기대수명 90세 기준</strong>`;
   const life_expectancy = 90;
-  const current_assets = parseMoney(document.getElementById("plan-current-assets").value);
-  const monthly_saving = Number(document.getElementById("plan-saving-slider").value);
-  const target_monthly_living = parseMoney(document.getElementById("plan-target-living").value);
+  const current_assets = 0;
+  const strat = state.selectedStrategy || { weights: { deposit: 40, bond: 20, stock: 40 }, monthlySaving: 300000 };
+  const monthly_saving = strat.monthlySaving;
+  const target_monthly_living = parseMoney(document.getElementById("desired-living-input")?.value) || 2500000;
   const inflation_rate = Number(document.getElementById("inflation-input").value) / 100;
   const monthly_pension_present = state.pensionData ? state.pensionData.monthly_pension_present : 0;
-  const weights = getWeightsFromUi();
+  const weights = strat.weights;
 
   try {
-    console.log(`[PLAN] 요청: age=${current_age}->${retire_age}, saving=${monthly_saving}, crisis=${state.crisisEnabled}`);
+    console.log(`[PLAN] 요청: age=${current_age}->${retire_age}, saving=${monthly_saving}`);
     const res = await fetch("/api/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1333,15 +1447,27 @@ async function fetchPlan(options = {}) {
         target_monthly_living,
         monthly_pension_present,
         inflation_rate,
-        crisis: state.crisisEnabled,
+        crisis: false,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "생애주기 계획 계산 오류");
 
     state.planData = data;
-    clearPlanDirty();
     setDynamicCautions("plan", data.cautions);
+    renderPlanChart(data);
+    return;
+  } catch (err) {
+    console.error("[ERROR] 생애주기 계획 오류:", err);
+    return;
+  }
+}
+
+async function _legacyFetchPlanUnused(options = {}) {
+  const { animateChange = false } = options;
+  const prevPlan = state.planData;
+  const data = state.planData;
+  if (!data) return;
 
     document.getElementById("portfolio-return-pct").textContent = `연 ${data.portfolio_return_pct}%`;
     document.getElementById("retire-total-label").textContent =
@@ -1582,12 +1708,12 @@ async function handleChatSubmit(e) {
               monthly_salary: parseMoney(document.getElementById("salary-input").value),
               wage_growth_pct: Number(document.getElementById("wage-growth-input").value),
               inflation_rate_pct: Number(document.getElementById("inflation-input").value),
-              current_assets: parseMoney(document.getElementById("plan-current-assets").value),
-              monthly_saving: Number(document.getElementById("plan-saving-slider").value),
-              target_monthly_living: parseMoney(document.getElementById("plan-target-living").value),
-              weights: getWeightsFromUi(),
+              current_assets: 0,
+              monthly_saving: (state.selectedStrategy && state.selectedStrategy.monthlySaving) || 300000,
+              target_monthly_living: parseMoney(document.getElementById("desired-living-input")?.value) || 2500000,
+              weights: (state.selectedStrategy && state.selectedStrategy.weights) || { deposit: 40, bond: 20, stock: 40 },
               monthly_pension_present: state.pensionData ? state.pensionData.monthly_pension_present : 0,
-              crisis: state.crisisEnabled,
+              crisis: false,
             },
           };
 
@@ -1882,96 +2008,29 @@ document.addEventListener("DOMContentLoaded", async () => {
   // 탭2: 연금 계산 폼
   document.getElementById("pension-form").addEventListener("submit", handlePensionSubmit);
 
-  // [노후계획 세워보기 start] 버튼 (통합으로 제거된 경우 안전 처리)
-  const startPlanBtn = document.getElementById("start-plan-btn");
-  if (startPlanBtn) {
-    startPlanBtn.addEventListener("click", async () => {
-      const planSec = document.getElementById("plan-section");
-      planSec.hidden = false;
-      await fetchReturns();
-      await fetchPlan({ animateChange: false });
-      planSec.scrollIntoView({ behavior: "smooth", block: "start" });
+  // [결과 다시 계산하기] / 위기 토글 등 기존 요소 안전 처리
+  const planSavingSlider = document.getElementById("plan-saving-slider");
+  if (planSavingSlider) {
+    planSavingSlider.addEventListener("input", (e) => {
+      document.getElementById("plan-saving-display").textContent = fmtWon(e.target.value);
+      updateWeightValueLabels();
+      if (!document.getElementById("plan-section").hidden) markPlanDirty();
     });
   }
 
-  // 월 저축 슬라이더 & 입력 변경 -> 바로 바꾸지 않고 '결과 다시 계산하기' 버튼 표시
-  document.getElementById("plan-saving-slider").addEventListener("input", (e) => {
-    document.getElementById("plan-saving-display").textContent = fmtWon(e.target.value);
-    updateWeightValueLabels();
-    if (!document.getElementById("plan-section").hidden) markPlanDirty();
-  });
-
-  ["plan-current-assets", "plan-target-living"].forEach((id) => {
-    document.getElementById(id).addEventListener("input", () => {
-      if (!document.getElementById("plan-section").hidden) markPlanDirty();
-    });
-  });
-  document.getElementById("retire-age-input").addEventListener("change", () => {
-    if (!document.getElementById("plan-section").hidden) markPlanDirty();
-  });
-
-  // 투자 성향 프리셋 버튼 클릭 -> 비중 세팅 + 즉시 재계산
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById("w-deposit").value = btn.dataset.d;
-      document.getElementById("w-bond").value = btn.dataset.b;
-      document.getElementById("w-stock").value = btn.dataset.s;
-      updateWeightValueLabels();
-      document.querySelectorAll(".weight-slider").forEach((s) => {
-        s.style.setProperty("--range-pct", `${Number(s.value || 0)}%`);
-      });
-      if (!document.getElementById("plan-section").hidden) {
-        showMascotToast("포리가 성향에 맞춰 계산하고 있어요!");
-        try {
-          await fetchPlan({ animateChange: true });
-        } finally {
-          hideMascotToast();
-        }
-      }
-    });
-  });
-
-  // 자산 비중 슬라이더 3개 -> 비중 숫자만 즉시 갱신 + 재계산 버튼 표시
-  document.querySelectorAll(".weight-slider").forEach((slider) => {
-    slider.addEventListener("input", (e) => {
-      document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
-      balanceWeightSliders(e.target.dataset.asset);
-      if (!document.getElementById("plan-section").hidden) markPlanDirty();
-    });
-  });
-
-  // [결과 다시 계산하기] 버튼 -> /api/plan 재호출 + 카운트/변화량 배지/테두리 강조
-  document.getElementById("recalc-plan-btn").addEventListener("click", async () => {
-    showMascotToast("포리가 생애주기 자산을 다시 계산하고 있어요!");
-    try {
-      const targetVal = parseMoney(document.getElementById("plan-target-living")?.value);
-      const desiredInput = document.getElementById("desired-living-input");
-      if (desiredInput && targetVal > 0) desiredInput.value = Number(targetVal).toLocaleString("ko-KR");
-      if (state.pensionData && targetVal > 0) {
-        renderDesiredComparison(state.pensionData.monthly_pension_present, targetVal);
-      }
+  const recalcBtn = document.getElementById("recalc-plan-btn");
+  if (recalcBtn) {
+    recalcBtn.addEventListener("click", async () => {
       await fetchPlan({ animateChange: true });
-    } finally {
-      hideMascotToast();
-    }
-  });
+    });
+  }
 
-  // 위기 버튼 토글
-  document.getElementById("crisis-toggle-btn").addEventListener("click", async (e) => {
-    state.crisisEnabled = !state.crisisEnabled;
-    e.currentTarget.classList.toggle("active", state.crisisEnabled);
-    e.currentTarget.textContent = state.crisisEnabled
-      ? "위기 시나리오 숨기기 (평상시만 보기)"
-      : "은퇴 직후 2008년 같은 폭락이 오면?";
-    showMascotToast("위기 시나리오를 시뮬레이션하고 있어요!");
-    try {
+  const crisisBtn = document.getElementById("crisis-toggle-btn");
+  if (crisisBtn) {
+    crisisBtn.addEventListener("click", async () => {
       await fetchPlan();
-    } finally {
-      hideMascotToast();
-    }
-  });
+    });
+  }
 
   // 챗봇 폼
   document.getElementById("chat-form-1").addEventListener("submit", handleChatSubmit);

@@ -452,203 +452,28 @@
           적용 나이: 현재 <strong>-세</strong> → 은퇴 <strong>-세</strong> · <strong>기대수명 90세 기준</strong>
         </div>
 
-        <div class="form-grid">
-          <label class="field-group">
-            <span class="t-label-chip">지금 모아둔 돈 (원)</span>
-            <input type="text" inputmode="numeric" class="money-input" id="plan-current-assets" value="10,000,000" />
-          </label>
-          <label class="field-group">
-            <span class="t-label-chip">은퇴 후 한 달 목표 생활비 (요즘 물가 기준, 원)</span>
-            <input type="text" inputmode="numeric" class="money-input" id="plan-target-living" value="2,500,000" />
-          </label>
-        </div>
-
-        <!-- 월 저축 슬라이더 -->
-        <div class="slider-wrap">
-          <div class="slider-header">
-            <span class="t-label-chip">매달 추가로 저축·투자할 금액</span>
-            <strong id="plan-saving-display">300,000원</strong>
-          </div>
-          <input type="range" id="plan-saving-slider" min="0" max="3000000" step="50000" value="300000" />
-        </div>
-
-        <!-- 투자 성향 원클릭 선택 + 세부 비중 접기 -->
-        <div class="weights-box">
-          <div class="weights-header">
-            <h3>나의 투자 성향 고르기</h3>
-            <span class="portfolio-return-badge">예상 연 수익률: <strong id="portfolio-return-pct">-</strong></span>
-          </div>
-
-          <div class="preset-btns" id="preset-btns" role="group" aria-label="투자 성향 선택">
-            <button type="button" class="preset-btn" data-d="70" data-b="20" data-s="10">
-              <span class="preset-title">🐢 안정형</span>
-              <span class="preset-sub">원금 보호 중심</span>
-            </button>
-            <button type="button" class="preset-btn active" data-d="40" data-b="20" data-s="40">
-              <span class="preset-title">⚖️ 균형형</span>
-              <span class="preset-sub">안정 + 성장 균형</span>
-            </button>
-            <button type="button" class="preset-btn" data-d="10" data-b="20" data-s="70">
-              <span class="preset-title">🚀 공격형</span>
-              <span class="preset-sub">주식 수익 중심</span>
-            </button>
-          </div>
-
-          <details class="weight-advanced-collapse">
-            <summary>⚙️ 세부 비중(%) 직접 조절하기</summary>
-            <div class="weight-sliders" id="weight-sliders">
-              <div class="weight-row">
-                <label for="w-deposit">예금</label>
-                <input type="range" id="w-deposit" class="weight-slider" data-asset="deposit" min="0" max="100" value="40" />
-                <span class="weight-val" id="w-deposit-val">40% · 월 120,000원</span>
-              </div>
-              <div class="weight-row">
-                <label for="w-bond">채권</label>
-                <input type="range" id="w-bond" class="weight-slider" data-asset="bond" min="0" max="100" value="20" />
-                <span class="weight-val" id="w-bond-val">20% · 월 60,000원</span>
-              </div>
-              <div class="weight-row">
-                <label for="w-stock">주식</label>
-                <input type="range" id="w-stock" class="weight-slider" data-asset="stock" min="0" max="100" value="40" />
-                <span class="weight-val" id="w-stock-val">40% · 월 120,000원</span>
-              </div>
+        <!-- 은퇴 전 목표 금액 계산 카드 -->
+        <div class="shortfall-goal-card" id="shortfall-goal-card">
+          <div class="sg-top">
+            <div>
+              <span class="t-label-chip">90세까지 부족분을 메우려면</span>
+              <h3 id="sg-formula-text">월 부족분 × 25년 × 12개월</h3>
             </div>
-          </details>
-        </div>
-
-        <!-- 조건 변경 안내 + 재계산 버튼 -->
-        <div class="plan-dirty-bar" id="plan-dirty-bar" hidden>
-          <span class="dirty-msg">조건이 바뀌었어요! 새 조건으로 결과를 확인해 보세요.</span>
-          <button type="button" class="btn-recalc" id="recalc-plan-btn">결과 다시 계산하기</button>
-        </div>
-
-        <div class="plan-section-divider">
-          <span>📊 시뮬레이션 결과 요약</span>
-        </div>
-
-        <!-- 노후 자금 방정식 가로 막대 -->
-        <div class="equation-box" id="equation-box">
-          <div class="equation-header">
-            <span>노후 필요 생활비 총액 (오늘 가치)</span>
-            <strong id="eq-needed-total">-원</strong>
-            <span class="eq-status-badge" id="eq-status-badge">-</span>
-          </div>
-          <div class="equation-bar" id="equation-bar">
-            <div class="eq-seg eq-pension" id="eq-bar-pension" style="width: 0%"></div>
-            <div class="eq-seg eq-assets" id="eq-bar-assets" style="width: 0%"></div>
-            <div class="eq-seg eq-post-gain" id="eq-bar-post-gain" style="width: 0%"></div>
-            <div class="eq-seg eq-shortfall" id="eq-bar-shortfall" style="width: 0%"></div>
-            <div class="eq-need-line" id="eq-need-line" hidden></div>
-            <div class="eq-seg eq-surplus" id="eq-bar-surplus" hidden></div>
-          </div>
-          <div class="equation-legend">
-            <span><i class="dot-pension"></i> 국민연금 수령 총액</span>
-            <span><i class="dot-assets"></i> 내 은퇴 시 자산 합계</span>
-            <span><i class="dot-gain"></i> 은퇴 후 운용수익</span>
-            <span id="eq-legend-shortfall" hidden><i class="dot-red"></i> 부족 금액</span>
-          </div>
-        </div>
-
-        <!-- 결과 상단 카드 2개 나란히 배치 -->
-        <div class="equation-cards-2">
-          <div class="retire-total-card" id="retire-total-card">
-            <span class="t-label-chip" id="retire-total-label">내 은퇴 시 자산 합계 (오늘 가치)</span>
-            <div class="retire-total-right">
-              <strong id="retire-total-present">-원</strong>
+            <div class="sg-target-box">
+              <span class="sg-target-label">은퇴 전 목표 적립액</span>
+              <strong class="sg-target-val" id="sg-target-amount">-</strong>
             </div>
           </div>
-
-          <div class="pension-total-card" id="pension-total-card">
-            <span class="t-label-chip">국민연금 수령 총액 (오늘 가치)</span>
-            <strong id="pension-total-present">-원</strong>
-            <small id="pension-total-sub">65세부터 수령 · 90세까지 25년</small>
-          </div>
+          <p class="sg-sub" id="sg-sub-text">투자 성향에 따라 매달 모아야 하는 금액이 달라집니다. 아래 카드를 눌러 비교해 보세요!</p>
         </div>
 
-        <!-- 자산 카드 3개 (접이식 상세 보기) -->
-        <details class="asset-details-collapse" id="asset-details-collapse">
-          <summary>💼 자산별 상세 수익 보기 (예금 · 채권 · 주식)</summary>
-          <div class="asset-cards-grid" id="asset-cards-grid"></div>
-        </details>
-
-        <!-- 60~65세 공백 기간 강조 카드 + 결과 요약 -->
-        <div class="plan-summary-grid plan-summary-grid-2">
-          <div class="plan-stat-card" id="plan-required-card">
-            <span class="t-label-chip">기대수명까지 유지하려면 필요한 월 저축</span>
-            <strong id="plan-required-saving">-원</strong>
-            <small class="saving-compare-note" id="plan-saving-compare" hidden></small>
+        <!-- 성향별(안정·균형·공격) 월 필요 저축액 비교 -->
+        <div class="strategy-section">
+          <div class="strategy-head">
+            <h3>🎯 이 목표 금액, 어떤 성향으로 모을까?</h3>
+            <span class="strategy-hint">카드를 클릭하면 아래 그래프에 반영돼요</span>
           </div>
-          <div class="plan-stat-card" id="plan-depletion-card">
-            <span class="t-label-chip">자산 소진 예상 나이</span>
-            <strong id="plan-depletion-age">-</strong>
-            <small class="depletion-note" id="plan-depletion-note" hidden></small>
-          </div>
-        </div>
-
-        <!-- 위기 버튼 & 위기 비교 배너 -->
-        <div class="crisis-controls">
-          <button type="button" class="btn-crisis" id="crisis-toggle-btn">
-            은퇴 직후 2008년 같은 폭락이 오면?
-          </button>
-          <div class="crisis-summary" id="crisis-summary" hidden>
-            <div class="crisis-table-wrap">
-              <table class="crisis-compare-table">
-                <thead>
-                  <tr>
-                    <th>자산</th>
-                    <th>위기 전(은퇴 시점)</th>
-                    <th>위기 후(폭락 직후)</th>
-                    <th>변화 금액</th>
-                  </tr>
-                </thead>
-                <tbody id="crisis-compare-tbody"></tbody>
-              </table>
-            </div>
-
-            <div class="crisis-sufficiency-box">
-              <div class="crisis-suff-row">
-                <span class="crisis-suff-tag">평상시</span>
-                <span class="crisis-suff-text" id="crisis-suff-normal">-</span>
-              </div>
-              <div class="crisis-suff-row">
-                <span class="crisis-suff-tag is-crisis">위기 시</span>
-                <span class="crisis-suff-text" id="crisis-suff-crisis">-</span>
-              </div>
-            </div>
-
-            <div class="crisis-weights-grid">
-              <div class="crisis-weights-box">
-                <strong class="crisis-weights-title">자산 비중 변화 (리밸런싱 없이 그냥 둔 경우)</strong>
-                <div class="crisis-weights-list" id="crisis-weights-list"></div>
-                <p class="crisis-stock-warn" id="crisis-stock-warn" hidden></p>
-              </div>
-
-              <div class="crisis-weights-box" id="crisis-rebalance-box" hidden>
-                <div class="crisis-rebalance-head">
-                  <strong class="crisis-weights-title">매년 리밸런싱한 경우 (나이 들수록 예금·채권↑)</strong>
-                  <button type="button" class="info-btn" data-caution-key="rebalance" aria-label="주의사항 보기" aria-expanded="false">i<span class="info-dot" hidden></span></button>
-                </div>
-                <div class="crisis-weights-list" id="crisis-rebalance-list"></div>
-                <p class="crisis-rebalance-note" id="crisis-rebalance-note"></p>
-              </div>
-            </div>
-
-            <div class="crisis-table-wrap" id="crisis-rebalance-compare-wrap" hidden>
-              <table class="crisis-compare-table">
-                <thead>
-                  <tr>
-                    <th>비교 항목</th>
-                    <th>리밸런싱 안 함</th>
-                    <th>매년 리밸런싱</th>
-                  </tr>
-                </thead>
-                <tbody id="crisis-rebalance-tbody"></tbody>
-              </table>
-              <p class="crisis-rebalance-tradeoff" id="crisis-rebalance-tradeoff" hidden></p>
-            </div>
-
-            <span class="crisis-basis-note" id="crisis-basis-note">2008년 금융위기 때 주식 최대 낙폭 −54.5% 기준</span>
-          </div>
+          <div class="strategy-cards-grid" id="strategy-cards-grid"></div>
         </div>
 
         <!-- 생애 타임라인 바 (x축 나이와 정렬) -->
