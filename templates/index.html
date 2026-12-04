@@ -104,6 +104,23 @@
             <input type="range" id="input-income" min="150" max="650" value="350" step="10" />
             <div class="range-minmax"><span>150만원</span><span>650만원</span></div>
           </div>
+
+          <div class="scenario-toggle-box" id="scenario-toggle-box">
+            <div class="scenario-head">
+              <span>⚡ 인구구조 충격 (연금개혁 시나리오)</span>
+            </div>
+            <div class="scenario-switch" role="group" aria-label="국민연금 제도 시나리오 선택">
+              <button type="button" class="scenario-btn active" data-shock="false">
+                [기본] 현행 제도 유지
+              </button>
+              <button type="button" class="scenario-btn shock" data-shock="true">
+                [인구위기 반영] 개혁 충격
+              </button>
+            </div>
+            <p class="scenario-note" id="scenario-note">
+              현행 제도 기준 예상 국민연금: <strong>월 153만원</strong>
+            </p>
+          </div>
         </section>
 
         <div class="tab1-right">

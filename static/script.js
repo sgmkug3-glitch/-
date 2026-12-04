@@ -18,10 +18,12 @@ let demographicData = null;
 let demoChart = null;
 let currentChartMode = "dep";
 let calcTimer = null;
+let shockScenario = false;
 
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
   initSliders();
+  initScenarioToggle();
   initChatbot();
   runCalculation();
   loadDemographicData();
@@ -74,13 +76,25 @@ function initSliders() {
   });
 }
 
+function initScenarioToggle() {
+  const buttons = document.querySelectorAll(".scenario-btn");
+  buttons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      shockScenario = btn.dataset.shock === "true";
+      buttons.forEach((b) => b.classList.toggle("active", b === btn));
+      runCalculation();
+    });
+  });
+}
+
 async function runCalculation() {
   const payload = {
     age: Number(document.getElementById("input-age").value),
     retire_age: Number(document.getElementById("input-retire-age").value),
     monthly_saving: Number(document.getElementById("input-saving").value),
     desired_expense: Number(document.getElementById("input-expense").value),
-    monthly_income: Number(document.getElementById("input-income").value)
+    monthly_income: Number(document.getElementById("input-income").value),
+    shock_scenario: shockScenario
   };
 
   try {
@@ -139,6 +153,22 @@ function updateTab1UI(data) {
   document.getElementById("desired-monthly-val").textContent = Math.round(desired).toLocaleString();
   document.getElementById("nps-monthly-val").textContent = Math.round(pension.nps_monthly).toLocaleString();
   document.getElementById("personal-monthly-val").textContent = Math.round(pension.personal_monthly).toLocaleString();
+
+  const scenarioBox = document.getElementById("scenario-toggle-box");
+  const scenarioNote = document.getElementById("scenario-note");
+  if (inputs.shock_scenario) {
+    scenarioBox.classList.add("is-shock");
+    const baseVal = Math.round(pension.nps_baseline_monthly);
+    const shockVal = Math.round(pension.nps_monthly);
+    const diffVal = Math.abs(Math.round(pension.shock_diff));
+    const extraSave = Math.round(pension.extra_saving_for_shock);
+    scenarioNote.innerHTML =
+      `⚠️ 수급연령 68세 연장·소득대체율 하향 시: <strong>월 ${baseVal}만원 → ${shockVal}만원</strong> (${diffVal}만원 감소) · 메우려면 개인 적립 <strong>월 +${extraSave}만원</strong> 추가 필요`;
+  } else {
+    scenarioBox.classList.remove("is-shock");
+    scenarioNote.innerHTML =
+      `현행 제도 유지 시 예상 국민연금: <strong>월 ${Math.round(pension.nps_baseline_monthly)}만원</strong> (개혁 시 월 ${Math.round(pension.nps_shock_monthly)}만원으로 감소 예상)`;
+  }
 
   const gapTag = document.getElementById("gap-tag");
   if (prescription.gap_monthly >= 0) {

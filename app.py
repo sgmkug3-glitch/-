@@ -139,7 +139,12 @@ def fetch_nps_api_reference(monthly_income_manwon: float) -> Optional[Dict[str, 
     return None
 
 
-def calculate_nps_monthly(age: int, retire_age: int, monthly_income_manwon: float) -> float:
+def calculate_nps_monthly(
+    age: int,
+    retire_age: int,
+    monthly_income_manwon: float,
+    shock_scenario: bool = False,
+) -> float:
     """한국 국민연금 급여 산식 기반 예상 월 수령액(만원) 추정."""
     start_age = max(22, min(age, 27))
     contribution_years = max(10, min(40, retire_age - start_age))
@@ -147,8 +152,14 @@ def calculate_nps_monthly(age: int, retire_age: int, monthly_income_manwon: floa
     a_val = 298.0
     b_val = min(max(monthly_income_manwon, 100.0), 617.0)
 
-    base_pension = 1.2 * (a_val + b_val) * 0.5 * 0.415 * (contribution_years / 40.0)
-    age_adj = 1.0 + (retire_age - 65) * 0.06
+    replacement_factor = 0.365 if shock_scenario else 0.415
+    base_pension = 1.2 * (a_val + b_val) * 0.5 * replacement_factor * (contribution_years / 40.0)
+
+    if shock_scenario:
+        # 인구위기 반영: 수급 개시 연령 68세 연장 및 조기수령 감액 반영
+        age_adj = 1.0 + (retire_age - 68) * 0.025
+    else:
+        age_adj = 1.0 + (retire_age - 65) * 0.06
     age_adj = max(0.70, min(1.36, age_adj))
 
     return round(max(25.0, base_pension * age_adj), 1)
@@ -258,6 +269,7 @@ def api_calculate():
     monthly_saving = float(data.get("monthly_saving", 50))
     desired_expense = float(data.get("desired_expense", 250))
     monthly_income = float(data.get("monthly_income", 350))
+    shock_scenario = bool(data.get("shock_scenario", False))
 
     age = max(20, min(64, age))
     retire_age = max(age + 1, min(75, retire_age))
@@ -270,22 +282,32 @@ def api_calculate():
     current_kosis = KOSIS_DATA["by_year"][CURRENT_YEAR]
     retire_kosis = KOSIS_DATA["by_year"][retire_year]
 
-    nps_monthly = calculate_nps_monthly(age, retire_age, monthly_income)
+    nps_baseline = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=False)
+    nps_shock = calculate_nps_monthly(age, retire_age, monthly_income, shock_scenario=True)
+    nps_monthly = nps_shock if shock_scenario else nps_baseline
+    shock_diff = round(nps_shock - nps_baseline, 1)
 
     years_to_retire = max(1, retire_age - age)
     r_month = 0.045 / 12
     months_save = years_to_retire * 12
-    accumulated_lump_sum = monthly_saving * (((1 + r_month) ** months_save - 1) / r_month)
+    saving_factor = ((1 + r_month) ** months_save - 1) / r_month
+    accumulated_lump_sum = monthly_saving * saving_factor
 
     r_draw = 0.035 / 12
     n_draw = 300
+    draw_factor = (r_draw * (1 + r_draw) ** n_draw) / ((1 + r_draw) ** n_draw - 1)
     if accumulated_lump_sum > 0:
-        personal_monthly = round(
-            accumulated_lump_sum * (r_draw * (1 + r_draw) ** n_draw) / ((1 + r_draw) ** n_draw - 1),
-            1,
-        )
+        personal_monthly = round(accumulated_lump_sum * draw_factor, 1)
     else:
         personal_monthly = 0.0
+
+    # 국민연금 감소분(shock_diff)을 개인연금으로 메우기 위해 필요한 월 추가 적립액
+    monthly_per_1manwon_saved = saving_factor * draw_factor
+    extra_saving_for_shock = (
+        round(abs(shock_diff) / monthly_per_1manwon_saved, 1)
+        if monthly_per_1manwon_saved > 0
+        else 0.0
+    )
 
     total_monthly = round(nps_monthly + personal_monthly, 1)
 
@@ -300,6 +322,11 @@ def api_calculate():
         retire_dep=retire_kosis["old_age_dependency"],
         retire_year=retire_year,
     )
+    if shock_scenario:
+        prescription["summary"] = (
+            f"[인구위기 개혁 반영] 국민연금이 월 {nps_baseline:.0f}만 → {nps_monthly:.0f}만원({shock_diff:+.0f}만원)으로 줄어듭니다. "
+            + prescription["summary"]
+        )
 
     return jsonify(
         {
@@ -309,6 +336,7 @@ def api_calculate():
                 "monthly_saving": monthly_saving,
                 "desired_expense": desired_expense,
                 "monthly_income": monthly_income,
+                "shock_scenario": shock_scenario,
             },
             "timeline": {
                 "current_year": CURRENT_YEAR,
@@ -321,6 +349,10 @@ def api_calculate():
             },
             "pension": {
                 "nps_monthly": nps_monthly,
+                "nps_baseline_monthly": nps_baseline,
+                "nps_shock_monthly": nps_shock,
+                "shock_diff": shock_diff,
+                "extra_saving_for_shock": extra_saving_for_shock,
                 "personal_monthly": personal_monthly,
                 "total_monthly": total_monthly,
                 "accumulated_lump_sum": round(accumulated_lump_sum, 0),
