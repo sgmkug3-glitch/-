@@ -109,12 +109,12 @@ ADEQUATE_LIVING_COST = 1_976_000  # 원 (월 적정생활비)
 #   - 의류·기타 = 03.의류·신발 + 10.교육 + 12.기타상품·서비스 (222,664.0원, 12.54%)
 #   ("경조사·용돈"은 12대 비목에 없어 제외)
 LIVING_EXPENSE_ITEMS = [
-    {"key": "food", "label": "식비", "ratio": 0.3615, "priority": 1},
-    {"key": "housing_living", "label": "주거·생활", "ratio": 0.1958, "priority": 2},
-    {"key": "medical", "label": "의료", "ratio": 0.1403, "priority": 3},
-    {"key": "transport_comm", "label": "교통·통신", "ratio": 0.1384, "priority": 4},
-    {"key": "leisure_culture", "label": "여가·문화", "ratio": 0.0386, "priority": 5},
-    {"key": "clothing_etc", "label": "의류·기타", "ratio": 0.1254, "priority": 6},
+    {"key": "food", "label": "식비 (식료품·외식)", "ratio": 0.3615, "priority": 1},
+    {"key": "housing_living", "label": "주거·생활 (관리비·공과금)", "ratio": 0.1958, "priority": 2},
+    {"key": "medical", "label": "의료 (병원·약국)", "ratio": 0.1403, "priority": 3},
+    {"key": "transport_comm", "label": "교통·통신 (차량·휴대폰·인터넷)", "ratio": 0.1384, "priority": 4},
+    {"key": "leisure_culture", "label": "여가·문화 (취미·여행)", "ratio": 0.0386, "priority": 5},
+    {"key": "clothing_etc", "label": "의류·기타 (의복·생활서비스)", "ratio": 0.1254, "priority": 6},
 ]
 
 
