@@ -372,14 +372,22 @@ def api_demographic_data():
 
 
 def _fallback_chat_response(question: str) -> str:
-    """GEMINI_API_KEY가 없거나 API 호출이 실패할 때 질문 유형별로 정확하게 답변."""
+    """GEMINI_API_KEY가 없거나 API 호출이 실패할 때 질문 유형별로 신뢰할 수 있는 답변 제공."""
     q = question.lower().replace(" ", "")
     d26 = KOSIS_DATA["by_year"][2026]
     d41 = KOSIS_DATA["by_year"][2041]
     d55 = KOSIS_DATA["by_year"][2055]
     d72 = KOSIS_DATA["by_year"][2072]
 
-    if any(k in q for k in ("국민연금이뭐", "국민연금이란", "국민연금뭐", "연금이뭐", "왜내", "의무가입")):
+    if any(k in q for k in ("못받", "받을수", "받지못", "소진", "고갈", "기금", "재정", "사라지", "없어지", "망하", "파산", "지급보장", "20살", "20대", "30대")):
+        return (
+            "🏦 **결론부터 말씀드리면, 2055년에 기금이 소진되더라도 국민연금을 '아예 못 받는 것'은 아닙니다.**\n\n"
+            "- **기금 추이:** 제5차 재정계산 기준, 국민연금 기금은 2041년 약 **1,755조원**으로 정점을 찍은 뒤 수급자 증가로 **2055년경 소진**될 것으로 추계됩니다.\n"
+            "- **소진 이후 지급 방식:** 기금이 소진되면 적립금 대신 그해 걷은 보험료와 국고 지원으로 연금을 주는 **'부과방식'**으로 전환되어 연금 지급 자체는 유지됩니다(독일·프랑스 등 주요 선진국도 부과방식 운영).\n"
+            "- **왜 걱정이 나올까?** 2055년엔 노년부양비가 `{d55['old_age_dependency']}명`까지 올라가, 미래 세대의 **보험료율 인상**이나 **연금개혁** 부담이 커질 수 있습니다.\n\n"
+            "💡 **2030 세대 현실 전략:** 국민연금(기본 안전망)을 유지하되, **연금저축·IRP·ISA** 등 개인 자산을 함께 쌓아 노후 소득원을 분산해 두는 것이 가장 안전합니다."
+        )
+    if any(k in q for k in ("국민연금이뭐", "국민연금이란", "국민연금뭐", "연금이뭐", "왜내", "의무가입", "가입대상")):
         return (
             "🏦 **국민연금**은 국가가 운영하는 대표적인 **공적 사회보험 제도**입니다.\n\n"
             "- **핵심 목적:** 소득이 있을 때 매달 보험료를 납부했다가, 나이가 들어 은퇴하거나 장애·사망 등 소득 활동이 어려워졌을 때 매달 연금을 받아 기본적인 생활을 유지하도록 돕습니다.\n"
@@ -387,15 +395,35 @@ def _fallback_chat_response(question: str) -> str:
             "- **장점:** 물가상승률에 맞춰 연금액이 매년 조정되고, 사망 시까지 평생 지급됩니다.\n\n"
             "💡 최소 가입기간(10년)을 채우면 노령연금을 받을 수 있고, 탭 1 계산기에서 예상 수령액을 시뮬레이션해 볼 수 있어요!"
         )
-    if any(k in q for k in ("몇살", "수령나이", "수급연령", "언제받", "조기수령", "연기연금", "추납")):
+    if any(k in q for k in ("보험료", "얼마내", "몇퍼센트", "소득대체율", "납부액")):
+        return (
+            "💳 **국민연금 보험료율과 소득대체율**\n\n"
+            "- **보험료율(현행 9%):** 기준소득월액의 **9%**를 납부합니다. 직장가입자는 **본인 4.5% + 회사 4.5%**를 나누어 부담하고, 지역가입자는 본인이 9%를 부담합니다.\n"
+            "- **소득대체율:** 생애 평균 소득 대비 노후에 받는 연금 비율로, 40년 가입 기준 점진적으로 조정되어 왔습니다.\n\n"
+            "💡 정확한 내 월 납부액과 예상 수령액은 **탭 1 연금 계산기**에 나이와 소득/적립액을 입력해 바로 비교해 볼 수 있습니다."
+        )
+    if any(k in q for k in ("몇살", "수령나이", "수급연령", "언제받", "조기수령", "연기연금", "추납", "최소가입", "10년")):
         return (
             "📅 **국민연금 수령 나이 및 활용 전략**\n\n"
             "- **수령 시작 나이:** 출생연도에 따라 만 60세~65세로 다르며, **1969년 이후 출생자는 만 65세**부터 받습니다.\n"
-            "- **최소 가입기간:** 10년(120개월) 이상 납부해야 매달 노령연금을 받을 수 있습니다.\n"
+            "- **최소 가입기간:** **10년(120개월)** 이상 납부해야 매달 노령연금을 받을 수 있습니다(10년 미만이면 반환일시금 수령 또는 임의계속가입·추납 활용).\n"
             "- **조기노령연금 vs 연기연금:** 최대 5년 일찍 받으면 연 6%씩 감액되고, 최대 5년 늦춰 받으면 연 7.2%씩 증액됩니다.\n"
             "- **추납(추후납부):** 과거 소득이 없어 내지 못한 기간을 나중에 채워 가입기간과 수령액을 늘릴 수 있습니다."
         )
-    if any(k in q for k in ("irp", "연금저축", "isa", "세액공제", "개인연금", "노후준비")):
+    if any(k in q for k in ("얼마받", "수령액", "예상연금", "계산")):
+        return (
+            "🧮 **국민연금 예상 수령액 확인 방법**\n\n"
+            "- 국민연금 수령액은 **가입기간(납부 개월 수)**과 **가입 기간 중 평균 소득**에 비례해 결정됩니다.\n"
+            "- 정확한 개인별 조회는 **국민연금공단(1355)** 또는 '내 곁에 국민연금' 앱에서 확인할 수 있고, 이 웹앱의 **탭 1 계산기**에서도 나이와 적립액을 넣어 노후 자금을 바로 시뮬레이션해 볼 수 있습니다."
+        )
+    if any(k in q for k in ("유족", "장애", "사망", "반환일시금", "크레딧", "군대", "출산", "실업")):
+        return (
+            "🛡️ **국민연금의 추가 보장 및 크레딧 제도**\n\n"
+            "- **유족연금·장애연금:** 노령연금 외에도 가입 중 질병·사고로 장애가 생기거나 사망했을 때 본인 또는 유족에게 연금이 지급됩니다.\n"
+            "- **반환일시금:** 만 60세 도달 시 가입기간이 10년 미만이면 납부한 보험료에 이자를 더해 일시금으로 돌려받을 수 있습니다(또는 임의계속가입으로 10년 채우기 가능).\n"
+            "- **가입기간 추가 산입(크레딧):** 군 복무, 출산, 실업 기간에 대해 일정 가입기간을 추가로 인정해 주는 제도가 있습니다."
+        )
+    if any(k in q for k in ("irp", "연금저축", "isa", "세액공제", "개인연금", "노후준비", "노후대비", "전략", "은퇴")):
         return (
             "💰 **개인연금(연금저축·IRP) 활용 핵심**\n\n"
             "- **세액공제 혜택:** 연금저축(연 최대 600만 원)과 IRP를 합산해 **연 최대 900만 원**까지 세액공제(총급여에 따라 13.2%~16.5%)를 받을 수 있습니다.\n"
@@ -411,14 +439,7 @@ def _fallback_chat_response(question: str) -> str:
             f"- **2072년:** `{d72['old_age_dependency']}명` (청년 1명보다 어르신이 더 많아짐!)\n\n"
             "💡 이 때문에 미래 세대의 부양 부담을 덜려면 개인연금(연금저축·IRP)을 통한 **스스로 노후 준비**가 꼭 필요해요."
         )
-    if any(k in q for k in ("소진", "고갈", "기금", "재정")):
-        return (
-            "🏦 **국민연금 기금 추이**를 보면 2041년경 약 **1,755조원**으로 정점을 찍은 뒤, "
-            "생산연령인구 감소(2026년 3,549만명 → 2055년 2,188만명)와 수급자 급증으로 **2055년경 기금이 소진**될 것으로 추계됩니다.\n\n"
-            "하지만 기금이 소진되더라도 국민연금 제도 자체가 사라지는 것은 아니며, **부과방식(당해 연도 보험료+국고 지원)**으로 전환되어 연금은 지급됩니다. "
-            "다만 미래 세대의 보험료 부담이 커지므로, 개인적으로 **연금저축·ISA·배당 자산**을 함께 키우는 전략이 안전해요!"
-        )
-    if any(k in q for k in ("생산", "인구", "고령", "비중")):
+    if any(k in q for k in ("생산", "인구", "고령", "비중", "중위연령", "저출산")):
         return (
             f"👥 **대한민국 인구구조 변화 (KOSIS 데이터)**\n\n"
             f"- **생산연령인구(15~64세):** 2026년 `{d26['pop_15_64']/10000:,.0f}만명({d26['ratio_15_64']}%)` → "
@@ -428,12 +449,53 @@ def _fallback_chat_response(question: str) -> str:
             f"중위연령 역시 2026년 `{d26['median_age']}세`에서 2072년 `{d72['median_age']}세`로 높아집니다."
         )
     return (
-        "🌱 국민연금이나 노후 준비에 대해 궁금한 점을 좀 더 구체적으로 물어봐 주세요!\n\n"
-        "예를 들어 이런 질문을 도와드릴 수 있어요:\n"
-        "- **기초 개념:** \"국민연금이 뭐야?\", \"몇 살부터 받을 수 있어?\"\n"
-        "- **재정·인구:** \"기금이 소진되면 못 받나요?\", \"노년부양비가 어떻게 변해?\"\n"
-        "- **노후 전략:** \"연금저축이랑 IRP 차이가 뭐야?\", \"추납이나 연기연금이 유리해?\""
+        "🌱 **국민연금·노후 준비 핵심 가이드**\n\n"
+        "- **국민연금 기본:** 만 18~60세 가입, 최소 10년 납부 시 1969년 이후 출생자 기준 **만 65세부터 평생 수령**(물가 연동)합니다.\n"
+        "- **재정 전망:** 2055년 기금 소진 예상 이후에도 부과방식으로 전환되어 연금은 지급되지만, 노년부양비 상승(2026년 `31.3명` → 2055년 `82.1명`)으로 개인 노후 대비가 중요합니다.\n"
+        "- **개인 대비:** **연금저축·IRP 세액공제(연 최대 900만 원)**를 함께 활용하면 노후 소득을 안정적으로 보완할 수 있습니다.\n\n"
+        "💡 더 구체적인 질문(예: `수령 나이`, `기금 소진`, `연금저축/IRP`, `보험료율`)을 입력해 주시면 자세히 설명해 드릴게요!"
     )
+
+
+def _call_gemini_rest(question: str, history: List[Dict[str, Any]]) -> Optional[Dict[str, str]]:
+    """Gemini REST API를 직접 호출해 서버리스(Vercel) 환경에서도 빠르게 응답."""
+    if not _is_valid_key(GEMINI_API_KEY):
+        return None
+
+    contents = []
+    for turn in history[-6:]:
+        if not isinstance(turn, dict):
+            continue
+        role = "model" if turn.get("role") == "assistant" else "user"
+        text = str(turn.get("content", "")).strip()
+        if text:
+            contents.append({"role": role, "parts": [{"text": text}]})
+    contents.append({"role": "user", "parts": [{"text": question}]})
+
+    payload = {
+        "systemInstruction": {"parts": [{"text": _build_chat_system_instruction()}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 900},
+    }
+
+    preferred = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    candidates = [preferred] + [m for m in ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite") if m != preferred]
+
+    for model_name in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+        try:
+            resp = requests.post(url, json=payload, timeout=15)
+            if resp.status_code != 200:
+                logger.warning("Gemini REST 오류(%s): %s %s", model_name, resp.status_code, resp.text[:200])
+                continue
+            body = resp.json()
+            parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            answer = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+            if answer:
+                return {"answer": answer, "mode": "gemini", "model": model_name}
+        except Exception as exc:
+            logger.warning("Gemini REST 호출 예외(%s): %s", model_name, exc)
+    return None
 
 
 def _build_chat_system_instruction() -> str:
@@ -466,29 +528,9 @@ def api_chat():
     if not question:
         return jsonify({"error": "질문을 입력해 주세요."}), 400
 
-    if genai is not None and _is_valid_key(GEMINI_API_KEY):
-        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
-        try:
-            genai.configure(api_key=GEMINI_API_KEY)
-            model = genai.GenerativeModel(
-                model_name,
-                system_instruction=_build_chat_system_instruction(),
-            )
-            contents = []
-            for turn in history[-6:]:
-                if not isinstance(turn, dict):
-                    continue
-                role = "model" if turn.get("role") == "assistant" else "user"
-                text = str(turn.get("content", "")).strip()
-                if text:
-                    contents.append({"role": role, "parts": [text]})
-            contents.append({"role": "user", "parts": [question]})
-
-            resp = model.generate_content(contents)
-            if resp and getattr(resp, "text", None):
-                return jsonify({"answer": resp.text.strip(), "mode": "gemini", "model": model_name})
-        except Exception as exc:
-            logger.warning("Gemini API 호출 실패(%s), 데이터 기반 폴백 사용: %s", model_name, exc)
+    gemini_result = _call_gemini_rest(question, history)
+    if gemini_result is not None:
+        return jsonify(gemini_result)
 
     return jsonify({"answer": _fallback_chat_response(question), "mode": "data_smart"})
 
