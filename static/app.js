@@ -852,22 +852,30 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
   const currentAge = Math.max(18, 2026 - birthYear);
   const retireAge = Number(document.getElementById("retire-age-input").value || 60);
   const pensionStartAge = state.pensionData?.pension_start_age || 65;
-  const yearsAfterPension = Math.max(1, 90 - pensionStartAge);
+  const totalRetireYears = Math.max(1, 90 - retireAge);
   const monthsToRetire = Math.max(12, (retireAge - currentAge) * 12);
 
   const shortfallMonthly = Math.max(0, Math.round(desiredMonthly - pensionMonthlyPresent));
-  const goalAmount = shortfallMonthly * yearsAfterPension * 12;
+  const gapYears = Math.max(0, Math.min(90, pensionStartAge) - retireAge);
+  const pensionYears = Math.max(0, 90 - Math.max(retireAge, pensionStartAge));
+  const goalAmount = gapYears * 12 * desiredMonthly + pensionYears * 12 * shortfallMonthly;
 
   const formulaEl = document.getElementById("sg-formula-text");
   const targetEl = document.getElementById("sg-target-amount");
   const subEl = document.getElementById("sg-sub-text");
   if (formulaEl && targetEl && subEl) {
-    if (shortfallMonthly > 0) {
-      formulaEl.textContent = `매달 부족분 ${fmtManWon(shortfallMonthly)} × ${yearsAfterPension}년(90세까지) × 12개월`;
+    if (goalAmount > 0) {
+      if (gapYears > 0 && shortfallMonthly > 0) {
+        formulaEl.textContent = `공백기(${retireAge}~${pensionStartAge}세, ${gapYears}년) + 연금 부족분(${pensionStartAge}~90세, ${pensionYears}년)`;
+      } else if (gapYears > 0) {
+        formulaEl.textContent = `연금 전 공백기(${retireAge}~${pensionStartAge}세, ${gapYears}년) × 월 ${fmtManWon(desiredMonthly)} × 12개월`;
+      } else {
+        formulaEl.textContent = `매달 부족분 ${fmtManWon(shortfallMonthly)} × ${totalRetireYears}년(${retireAge}~90세) × 12개월`;
+      }
       targetEl.textContent = fmtEokMan(goalAmount);
       subEl.textContent = `은퇴(${retireAge}세) 전까지 약 ${fmtEokMan(goalAmount)}을 모으기 위한 성향별 월 저축액입니다.`;
     } else {
-      formulaEl.textContent = `국민연금만으로 희망 생활비를 100% 충당해요!`;
+      formulaEl.textContent = `국민연금만으로 ${retireAge}~90세 희망 생활비를 100% 충당해요!`;
       targetEl.textContent = "추가 부족 없음";
       subEl.textContent = "여유 자금(예: 월 30만 원 기준)을 성향별로 모았을 때 은퇴 자금 변화를 비교해 보세요.";
     }
@@ -879,7 +887,7 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
     stock: { cagr_pct: 5.74 },
   };
   const inflationPct = Number(document.getElementById("inflation-input")?.value || 2.0);
-  const calcTarget = shortfallMonthly > 0 ? goalAmount : 300000 * monthsToRetire;
+  const calcTarget = goalAmount > 0 ? goalAmount : 300000 * monthsToRetire;
 
   if (!state.selectedStrategy) {
     state.selectedStrategy = { id: "balanced", weights: { deposit: 40, bond: 20, stock: 40 }, monthlySaving: 300000 };
@@ -897,7 +905,7 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
     const realAnnual = Math.max(0.002, (nomPct - inflationPct) / 100);
     const rMonth = realAnnual / 12;
     const factor = (Math.pow(1 + rMonth, monthsToRetire) - 1) / rMonth;
-    const neededMonthly = shortfallMonthly > 0 ? Math.round(calcTarget / factor) : 300000;
+    const neededMonthly = goalAmount > 0 ? Math.round(calcTarget / factor) : 300000;
     const totalPrincipal = neededMonthly * monthsToRetire;
     const isActive = state.selectedStrategy.id === p.id;
     if (isActive) {
