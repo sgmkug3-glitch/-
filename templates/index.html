@@ -550,5 +550,11 @@
   </div>
 
   <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script>
+    setTimeout(function () {
+      var loader = document.getElementById("mascot-loader");
+      if (loader) loader.classList.add("is-hidden");
+    }, 2200);
+  </script>
 </body>
 </html>
