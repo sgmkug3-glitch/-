@@ -9,6 +9,23 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
+  <!-- 앱 진입 시 귀여운 마스코트 스플래시 로더 -->
+  <div class="mascot-loader" id="mascot-loader" role="status" aria-live="polite">
+    <div class="mascot-loader-card">
+      <div class="mascot-ring">
+        <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="연금 체력 연구소 마스코트" class="mascot-loader-img" />
+      </div>
+      <p class="mascot-loader-title">연금 체력 연구소</p>
+      <p class="mascot-loader-sub">공식 통계와 시뮬레이터를 준비하고 있어요!</p>
+    </div>
+  </div>
+
+  <!-- 계산/로딩 중 플로팅 마스코트 토스트 -->
+  <div class="mascot-toast" id="mascot-toast" hidden>
+    <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="" class="mascot-toast-img" />
+    <span id="mascot-toast-text">열심히 계산하고 있어요!</span>
+  </div>
+
   <div class="app-shell">
     <!-- 상단 헤더 & 탭 네비게이션 -->
     <header class="top-header">

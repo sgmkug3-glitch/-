@@ -1845,7 +1845,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // [결과 다시 계산하기] 버튼 -> /api/plan 재호출 + 카운트/변화량 배지/테두리 강조
   document.getElementById("recalc-plan-btn").addEventListener("click", async () => {
-    await fetchPlan({ animateChange: true });
+    showMascotToast("생애주기 자산을 다시 계산하고 있어요!");
+    try {
+      await fetchPlan({ animateChange: true });
+    } finally {
+      hideMascotToast();
+    }
   });
 
   // 위기 버튼 토글
@@ -1855,7 +1860,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     e.currentTarget.textContent = state.crisisEnabled
       ? "위기 시나리오 숨기기 (평상시만 보기)"
       : "은퇴 직후 2008년 같은 폭락이 오면?";
-    await fetchPlan();
+    showMascotToast("위기 시나리오를 시뮬레이션하고 있어요!");
+    try {
+      await fetchPlan();
+    } finally {
+      hideMascotToast();
+    }
   });
 
   // 챗봇 폼
@@ -1894,4 +1904,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   await fetchPopulation();
+  const loader = document.getElementById("mascot-loader");
+  if (loader) {
+    setTimeout(() => loader.classList.add("is-hidden"), 650);
+  }
 });
+
+function showMascotToast(text = "열심히 계산하고 있어요!") {
+  const toast = document.getElementById("mascot-toast");
+  const label = document.getElementById("mascot-toast-text");
+  if (label) label.textContent = text;
+  if (toast) toast.hidden = false;
+}
+
+function hideMascotToast() {
+  const toast = document.getElementById("mascot-toast");
+  if (toast) toast.hidden = true;
+}
