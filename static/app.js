@@ -1644,16 +1644,56 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
 
       state.birthYear = val;
+      resetFlowForNewBirthYear(val);
       await fetchPopulation();
       animateSliderToYear(val + 65);
-
-      if (state.pensionData) {
-        await handlePensionSubmit({ preventDefault: () => {} });
-        if (!document.getElementById("plan-section").hidden) {
-          await fetchPlan({ animateChange: true });
-        }
-      }
     });
+  }
+
+  function resetFlowForNewBirthYear(birthYearVal) {
+    state.pensionData = null;
+    state.lifeData = null;
+    state.planData = null;
+    state.crisisEnabled = false;
+    state.chatHistory = { population: [], plan: [] };
+
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = v;
+    };
+    setVal("pension-birth-year", String(birthYearVal));
+    setVal("start-age-input", "27");
+    setVal("salary-input", "3,500,000");
+    setVal("retire-age-input", "60");
+    setVal("wage-growth-input", "3.4");
+    setVal("inflation-input", "2.0");
+    setVal("plan-current-assets", "10,000,000");
+    setVal("plan-target-living", "1,976,000");
+    setVal("plan-saving-slider", "300000");
+    const savingDisp = document.getElementById("plan-saving-display");
+    if (savingDisp) savingDisp.textContent = "300,000원";
+    setVal("w-deposit", "40");
+    setVal("w-bond", "20");
+    setVal("w-stock", "40");
+    if (typeof updateWeightLabels === "function") updateWeightLabels();
+
+    ["pension-result-section", "life-sim-section", "plan-section", "plan-dirty-bar", "crisis-summary"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = true;
+    });
+    const flip = document.getElementById("pension-flip-card");
+    if (flip) flip.classList.remove("flipped");
+    const crisisBtn = document.getElementById("crisis-toggle-btn");
+    if (crisisBtn) crisisBtn.classList.remove("active");
+
+    const chat1 = document.getElementById("chat-messages-1");
+    if (chat1) {
+      chat1.innerHTML = `<div class="chat-bubble bot">${birthYearVal}년생 기준으로 새롭게 시작할게요! 현재 보고 계신 인구 추계 숫자를 바탕으로 궁금한 점을 쉽게 설명해 드릴게요!</div>`;
+    }
+    const chat2 = document.getElementById("chat-messages-2");
+    if (chat2) {
+      chat2.innerHTML = `<div class="chat-bubble bot">${birthYearVal}년생 기준으로 노후 설계를 새로 시작할게요! 먼저 위에서 내 예상 연금을 계산한 뒤 궁금한 점을 물어보세요!</div>`;
+    }
   }
 
   function applySliderYear(yr) {
