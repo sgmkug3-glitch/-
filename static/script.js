@@ -20,6 +20,7 @@ let currentChartMode = "dep";
 let calcTimer = null;
 let shockScenario = false;
 let receiptTiming = "normal";
+let lastCalcResult = null;
 
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
@@ -27,6 +28,13 @@ document.addEventListener("DOMContentLoaded", () => {
   initScenarioToggle();
   initTimingSelector();
   initChatbot();
+  const gotoBtn = document.getElementById("goto-tab2-btn");
+  if (gotoBtn) {
+    gotoBtn.addEventListener("click", () => {
+      document.querySelector('.tab-btn[data-tab="tab2"]').click();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
   runCalculation();
   loadDemographicData();
 });
@@ -125,9 +133,25 @@ async function runCalculation() {
 }
 
 function updateTab1UI(data) {
+  lastCalcResult = data;
   const { timeline, kosis, pension, prescription, inputs } = data;
   const retireDep = kosis.retire.old_age_dependency;
   const nowDep = kosis.current.old_age_dependency;
+
+  const gotoYearEl = document.getElementById("goto-retire-year");
+  if (gotoYearEl) gotoYearEl.textContent = timeline.retire_year;
+  const retirePill = document.getElementById("retire-marker-pill");
+  if (retirePill) retirePill.textContent = `📍 내 은퇴: ${timeline.retire_year}년`;
+  const ctxPill = document.getElementById("chat-context-pill");
+  if (ctxPill) {
+    const gapVal = Math.round(prescription.gap_monthly);
+    const gapText = gapVal >= 0 ? `여유 +${gapVal}만` : `부족 ${Math.abs(gapVal)}만`;
+    ctxPill.textContent =
+      `🎯 맞춤 코칭 연동 중: ${inputs.age}세 · ${timeline.retire_year}년 은퇴 · 월 예상 ${Math.round(pension.total_monthly)}만원 (${gapText})`;
+  }
+  if (document.getElementById("tab2").classList.contains("active") && demographicData) {
+    renderChart(currentChartMode);
+  }
 
   document.getElementById("retire-year-label").textContent = timeline.retire_year;
   document.getElementById("retire-dep-num").textContent = retireDep.toFixed(1);
@@ -319,9 +343,49 @@ function renderChart(mode) {
           }
         ];
 
+  const retireLinePlugin = {
+    id: "retireLine",
+    afterDatasetsDraw(chart) {
+      if (!lastCalcResult) return;
+      const retireYear = lastCalcResult.timeline.retire_year;
+      const idx = years.indexOf(retireYear);
+      if (idx === -1) return;
+      const xPos = chart.scales.x.getPixelForValue(idx);
+      const { top, bottom } = chart.chartArea;
+      const c = chart.ctx;
+      c.save();
+      c.beginPath();
+      c.setLineDash([6, 5]);
+      c.lineWidth = 2.5;
+      c.strokeStyle = "#0284C7";
+      c.moveTo(xPos, top);
+      c.lineTo(xPos, bottom);
+      c.stroke();
+      c.setLineDash([]);
+
+      const label = `내 은퇴 ${retireYear}년`;
+      c.font = "700 11px Pretendard, sans-serif";
+      const textW = c.measureText(label).width;
+      const boxW = textW + 14;
+      const boxH = 22;
+      const boxX = Math.min(Math.max(xPos - boxW / 2, chart.chartArea.left), chart.chartArea.right - boxW);
+      const boxY = top + 6;
+      c.fillStyle = "#0284C7";
+      c.beginPath();
+      c.roundRect(boxX, boxY, boxW, boxH, 8);
+      c.fill();
+      c.fillStyle = "#FFFFFF";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(label, boxX + boxW / 2, boxY + boxH / 2);
+      c.restore();
+    }
+  };
+
   demoChart = new Chart(ctx, {
     type: "line",
     data: { labels: years, datasets },
+    plugins: [retireLinePlugin],
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -433,11 +497,33 @@ async function sendChatQuestion(question) {
   appendMessage("user", question);
   const loadingEl = appendMessage("bot", "답변을 준비하고 있어요... 🌱");
 
+  const userContext = lastCalcResult
+    ? {
+        age: lastCalcResult.inputs.age,
+        retire_age: lastCalcResult.inputs.retire_age,
+        retire_year: lastCalcResult.timeline.retire_year,
+        monthly_income: lastCalcResult.inputs.monthly_income,
+        monthly_saving: lastCalcResult.inputs.monthly_saving,
+        desired_expense: lastCalcResult.inputs.desired_expense,
+        shock_scenario: lastCalcResult.inputs.shock_scenario,
+        receipt_timing: lastCalcResult.inputs.receipt_timing,
+        nps_monthly: lastCalcResult.pension.nps_monthly,
+        personal_monthly: lastCalcResult.pension.personal_monthly,
+        total_monthly: lastCalcResult.pension.total_monthly,
+        gap_monthly: lastCalcResult.prescription.gap_monthly,
+        retire_dep: lastCalcResult.kosis.retire.old_age_dependency
+      }
+    : null;
+
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, history: chatHistory.slice(-6) })
+      body: JSON.stringify({
+        question,
+        history: chatHistory.slice(-6),
+        user_context: userContext
+      })
     });
     const data = await res.json();
     loadingEl.remove();

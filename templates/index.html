@@ -338,6 +338,10 @@
             </div>
 
             <div class="tips-grid" id="tips-grid"></div>
+
+            <button type="button" class="goto-tab2-btn" id="goto-tab2-btn">
+              📊 내 은퇴 시점(<span id="goto-retire-year">2059</span>년) 기금 위치 &amp; AI 맞춤 코칭 보기 →
+            </button>
           </section>
         </div>
       </div>
@@ -362,6 +366,7 @@
             <span>📌 상관계수 (노년부양비 ↔ 연금재정수지): <strong id="corr-val">-0.94</strong></span>
             <span class="milestone-pill">🏔️ 2041년 기금 정점 (1,755조)</span>
             <span class="milestone-pill warn">⚠️ 2055년 기금 소진 예상</span>
+            <span class="milestone-pill retire-pill" id="retire-marker-pill">📍 내 은퇴: 2059년</span>
           </div>
 
           <div class="chart-wrapper">
@@ -393,8 +398,11 @@
             <div class="bot-avatar">🌿</div>
             <div>
               <h2>새싹 AI 데이터 챗봇</h2>
-              <p>KOSIS 실제 통계와 국민연금 추계를 바탕으로 답해드려요</p>
+              <p>KOSIS 통계와 내 탭 1 시뮬레이션 결과를 바탕으로 코칭해 드려요</p>
             </div>
+          </div>
+          <div class="chat-context-pill" id="chat-context-pill">
+            🎯 맞춤 코칭 연동 중: 32세 · 2059년 은퇴
           </div>
 
           <div class="chat-messages" id="chat-messages">

@@ -508,7 +508,11 @@ def _fallback_chat_response(question: str) -> str:
     )
 
 
-def _call_gemini_rest(question: str, history: List[Dict[str, Any]]) -> Optional[Dict[str, str]]:
+def _call_gemini_rest(
+    question: str,
+    history: List[Dict[str, Any]],
+    user_context: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, str]]:
     """Gemini REST API를 직접 호출해 서버리스(Vercel) 환경에서도 빠르게 응답."""
     if not _is_valid_key(GEMINI_API_KEY):
         return None
@@ -524,7 +528,7 @@ def _call_gemini_rest(question: str, history: List[Dict[str, Any]]) -> Optional[
     contents.append({"role": "user", "parts": [{"text": question}]})
 
     payload = {
-        "systemInstruction": {"parts": [{"text": _build_chat_system_instruction()}]},
+        "systemInstruction": {"parts": [{"text": _build_chat_system_instruction(user_context)}]},
         "contents": contents,
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 900},
     }
@@ -549,17 +553,49 @@ def _call_gemini_rest(question: str, history: List[Dict[str, Any]]) -> Optional[
     return None
 
 
-def _build_chat_system_instruction() -> str:
+def _format_user_context_block(user_context: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(user_context, dict) or not user_context:
+        return ""
+    age = user_context.get("age")
+    retire_age = user_context.get("retire_age")
+    retire_year = user_context.get("retire_year")
+    income = user_context.get("monthly_income")
+    saving = user_context.get("monthly_saving")
+    desired = user_context.get("desired_expense")
+    nps = user_context.get("nps_monthly")
+    personal = user_context.get("personal_monthly")
+    total = user_context.get("total_monthly")
+    gap = user_context.get("gap_monthly")
+    dep = user_context.get("retire_dep")
+    shock = "인구위기 개혁 반영" if user_context.get("shock_scenario") else "현행 제도 유지"
+    timing_map = {"early": "60세 조기수령(-30%)", "normal": "65세 정상수령", "deferred": "70세 연기수령(+36%)"}
+    timing = timing_map.get(str(user_context.get("receipt_timing", "normal")), "65세 정상수령")
+
+    return (
+        "\n\n[현재 사용자의 탭 1 시뮬레이션 입력·결과 (맞춤 코칭용)]\n"
+        f"- 현재 나이: {age}세 / 은퇴 희망: {retire_age}세({retire_year}년, 은퇴 시 노년부양비 {dep}명)\n"
+        f"- 월 평균 소득: {income}만원 / 월 개인 적립액: {saving}만원 / 노후 희망 생활비: {desired}만원\n"
+        f"- 적용 조건: {shock}, {timing}\n"
+        f"- 예상 월 노후소득: 총 {total}만원 (국민연금 {nps}만원 + 개인연금 {personal}만원)\n"
+        f"- 목표 대비 과부족: {gap:+.1f}만원"
+        if isinstance(gap, (int, float))
+        else ""
+    )
+
+
+def _build_chat_system_instruction(user_context: Optional[Dict[str, Any]] = None) -> str:
     d26 = KOSIS_DATA["by_year"][2026]
     d50 = KOSIS_DATA["by_year"][2050]
     d72 = KOSIS_DATA["by_year"][2072]
+    user_block = _format_user_context_block(user_context)
     return (
-        "너는 친절하고 정확하며 이해하기 쉽게 설명하는 대한민국 국민연금·노후재무·인구구조 전문 AI 어드바이저야.\n\n"
+        "너는 친절하고 정확하며 이해하기 쉽게 설명하는 대한민국 국민연금·노후재무·인구구조 전문 AI 코치야.\n\n"
         "[답변 원칙]\n"
         "1. 사용자의 질문 의도에 직접적으로 답해라. '국민연금이 뭐야?' 같은 기초 개념 질문에는 핵심 정의, 가입 대상, 장단점 등 기초부터 명확하고 쉽게 설명해라.\n"
-        "2. 질문과 관련이 있을 때만 아래 통계청(KOSIS) 장래인구추계 및 재정추계 수치를 자연스럽게 근거로 인용해라. 기초 제도 설명 등 통계가 불필요한 질문에는 억지로 인구 수치를 끼워 넣지 마라.\n"
-        "3. 가독성을 위해 핵심 요약 -> 구체적 설명(불릿 포인트, **중요 키워드** 강조) -> 실용적인 한 줄 팁 순서로 정리해라.\n"
-        "4. 개인별 정확한 예상 수령액이나 가입 이력 조회가 필요한 경우에는 국민연금공단(1355) 또는 이 앱의 '탭 1 연금 계산기' 활용을 안내해라.\n\n"
+        "2. 아래 [현재 사용자의 탭 1 시뮬레이션 입력·결과]가 있고 사용자가 자신의 상황, 은퇴 시점, 부족액, 수령 전략 등을 물으면 반드시 사용자의 실제 수치(나이, 은퇴연도, 예상 국민연금·개인연금, 부족/여유액)를 직접 인용해 맞춤형 코칭을 제공해라.\n"
+        "3. 질문과 관련이 있을 때만 아래 통계청(KOSIS) 장래인구추계 및 재정추계 수치를 자연스럽게 근거로 인용해라.\n"
+        "4. 가독성을 위해 핵심 요약 -> 구체적 설명(불릿 포인트, **중요 키워드** 강조) -> 실용적인 한 줄 팁 순서로 정리해라.\n"
+        "5. 개인별 정확한 가입 이력 조회가 필요한 경우에는 국민연금공단(1355)을 안내해라.\n\n"
         "[참고용 통계 데이터 (통계청 KOSIS 장래인구추계 & 제5차 국민연금 재정계산)]\n"
         f"- 2026년: 총인구 {d26['total_pop']:,.0f}명, 15~64세 {d26['pop_15_64']:,.0f}명({d26['ratio_15_64']}%), "
         f"65세 이상 {d26['pop_65_plus']:,.0f}명({d26['ratio_65_plus']}%), 노년부양비 {d26['old_age_dependency']}명\n"
@@ -568,6 +604,7 @@ def _build_chat_system_instruction() -> str:
         f"- 2072년: 15~64세 {d72['pop_15_64']:,.0f}명({d72['ratio_15_64']}%), "
         f"65세 이상 {d72['pop_65_plus']:,.0f}명({d72['ratio_65_plus']}%), 노년부양비 {d72['old_age_dependency']}명\n"
         "- 국민연금 재정추계: 2041년 기금 정점 약 1,755조원, 2055년 기금 소진 예상(소진 후에도 부과방식으로 지급 유지)."
+        f"{user_block}"
     )
 
 
@@ -576,10 +613,11 @@ def api_chat():
     data = request.get_json(silent=True) or {}
     question = str(data.get("question", "")).strip()
     history = data.get("history") or []
+    user_context = data.get("user_context") or None
     if not question:
         return jsonify({"error": "질문을 입력해 주세요."}), 400
 
-    gemini_result = _call_gemini_rest(question, history)
+    gemini_result = _call_gemini_rest(question, history, user_context)
     if gemini_result is not None:
         return jsonify(gemini_result)
 
