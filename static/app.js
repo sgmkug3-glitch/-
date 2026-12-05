@@ -809,12 +809,12 @@ function renderDesiredComparison(pensionMonthlyPresent, desiredMonthly) {
 
   if (diff >= 0) {
     headlineEl.textContent = `희망 생활비(${fmtManWon(target)})를 국민연금만으로 채울 수 있어요!`;
-    badgeEl.textContent = `월 +${fmtManWon(diff)} 여유`;
+    badgeEl.textContent = `${fmtManWon(diff)} 여유`;
     badgeEl.classList.add("is-surplus");
     fillEl.classList.remove("is-short");
   } else {
-    headlineEl.textContent = `희망 생활비보다 매달 ${fmtManWon(Math.abs(diff))}이 부족해요`;
-    badgeEl.textContent = `월 ${fmtManWon(Math.abs(diff))} 부족 (${pct}% 충당)`;
+    headlineEl.textContent = `희망 생활비보다 ${fmtManWon(Math.abs(diff))}이 부족해요`;
+    badgeEl.textContent = `${fmtManWon(Math.abs(diff))} 부족 (${pct}% 충당)`;
     badgeEl.classList.remove("is-surplus");
     fillEl.classList.add("is-short");
   }
@@ -868,9 +868,9 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
       if (gapYears > 0 && shortfallMonthly > 0) {
         formulaEl.textContent = `공백기(${retireAge}~${pensionStartAge}세, ${gapYears}년) + 연금 부족분(${pensionStartAge}~90세, ${pensionYears}년)`;
       } else if (gapYears > 0) {
-        formulaEl.textContent = `연금 전 공백기(${retireAge}~${pensionStartAge}세, ${gapYears}년) × 월 ${fmtManWon(desiredMonthly)} × 12개월`;
+        formulaEl.textContent = `연금 전 공백기(${retireAge}~${pensionStartAge}세, ${gapYears}년) × ${fmtManWon(desiredMonthly)} × 12개월`;
       } else {
-        formulaEl.textContent = `매달 부족분 ${fmtManWon(shortfallMonthly)} × ${totalRetireYears}년(${retireAge}~90세) × 12개월`;
+        formulaEl.textContent = `부족분 ${fmtManWon(shortfallMonthly)} × ${totalRetireYears}년(${retireAge}~90세) × 12개월`;
       }
       targetEl.textContent = fmtEokMan(goalAmount);
       subEl.textContent = `은퇴(${retireAge}세) 전까지 약 ${fmtEokMan(goalAmount)}을 모으기 위한 성향별 월 저축액입니다.`;
