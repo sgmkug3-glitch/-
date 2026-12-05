@@ -3019,3 +3019,194 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* =====================================================================
+ * 모바일 전용 레이아웃 & 가로 넘침 방지 (<= 640px)
+ * ===================================================================== */
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+.tab-2-sidebar,
+.tab-2-main,
+.card {
+  min-width: 0;
+}
+
+.assumptions-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 640px) {
+  .app-shell {
+    padding: 0 12px 48px;
+  }
+
+  .top-header {
+    padding: 18px 4px 0;
+    margin-bottom: 16px;
+  }
+
+  .brand-logo-row {
+    gap: 10px;
+    text-align: left;
+  }
+
+  .brand-logo-img {
+    width: 44px;
+    height: 44px;
+  }
+
+  .brand-title {
+    font-size: 20px;
+  }
+
+  .brand-subtitle {
+    font-size: 12px;
+  }
+
+  .tab-nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .tab-btn {
+    width: 100%;
+    padding: 10px 8px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .card {
+    padding: 18px 14px;
+    border-radius: 18px;
+  }
+
+  .section-head h2 {
+    font-size: 17px;
+  }
+
+  .inline-form,
+  .birth-input-row,
+  .paygo-salary-row,
+  .paygo-salary-controls {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .paygo-input-wrap,
+  .birth-input-row .field-group {
+    width: 100%;
+  }
+
+  .btn-apply,
+  .btn-primary,
+  .btn-secondary {
+    width: 100%;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  input,
+  .chat-form input {
+    font-size: 16px;
+  }
+
+  /* 시소 애니메이터 모바일 비율 조정 */
+  .shoulder-stage {
+    padding: 12px 10px 10px;
+  }
+
+  .floating-weight {
+    font-size: 11.5px;
+    padding: 5px 10px;
+  }
+
+  .characters-wrap,
+  .carry-svg {
+    height: 155px;
+  }
+
+  .slider-shortcuts {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* STEP 3 비교·목표 카드 모바일 정렬 */
+  .desired-compare-meta .dc-ref {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .sg-target-box {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    text-align: left;
+  }
+
+  .sg-target-val {
+    font-size: 18px;
+  }
+
+  /* 챗봇 & 토스트 모바일 최적화 */
+  .chat-messages {
+    max-height: 300px;
+    padding: 10px;
+  }
+
+  .chat-bubble {
+    max-width: 92%;
+    font-size: 13.5px;
+  }
+
+  .chat-bubble.bot {
+    padding-left: 44px;
+  }
+
+  .chat-bubble.bot::before {
+    left: 8px;
+    top: 8px;
+    width: 26px;
+    height: 26px;
+  }
+
+  .chat-form {
+    gap: 6px;
+  }
+
+  .chat-form input {
+    height: 46px;
+    min-width: 0;
+  }
+
+  .chat-form .btn-secondary {
+    width: auto;
+    padding: 0 16px;
+    flex-shrink: 0;
+  }
+
+  .mascot-loader-card {
+    width: calc(100% - 32px);
+    max-width: 320px;
+    padding: 24px 18px;
+  }
+
+  .mascot-toast {
+    width: calc(100% - 24px);
+    max-width: 360px;
+    justify-content: center;
+    bottom: 14px;
+  }
+}
