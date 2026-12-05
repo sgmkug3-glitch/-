@@ -3210,3 +3210,20 @@ html, body {
     bottom: 14px;
   }
 }
+
+
+/* 모바일 입력창 가로 넘침(오른쪽 잘림) 완전 수정 */
+.field-group,
+.form-grid,
+#pension-form {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.field-group input,
+.money-input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}

@@ -919,7 +919,7 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
           <span class="sc-rate">연 ${nomPct.toFixed(2)}%</span>
         </div>
         <div class="sc-mix">${p.desc}</div>
-        <div class="sc-monthly">월 <strong>${fmtManWon(neededMonthly)}</strong> 저축</div>
+        <div class="sc-monthly"><strong>${fmtManWon(neededMonthly)}</strong> 저축</div>
         <div class="sc-principal">은퇴까지 원금 ${fmtEokMan(totalPrincipal)}</div>
         <p class="sc-note">${p.note}</p>
       </button>
@@ -1225,10 +1225,16 @@ function renderLifecycleTimeline(planData, chart) {
     });
   }
 
+  const isNarrow = wrap.clientWidth > 0 ? wrap.clientWidth < 460 : window.innerWidth <= 640;
   bar.innerHTML = segments
     .map((s) => {
       const pct = (s.years / totalSpan) * 100;
-      const innerText = pct >= 18 ? s.label : pct >= 7 ? s.cls === "tl-wait" ? "대기" : `${s.years}년` : "";
+      let innerText = "";
+      if (isNarrow) {
+        innerText = pct >= 12 ? (s.cls === "tl-work" ? "저축" : s.cls === "tl-wait" ? "대기" : "연금") : "";
+      } else {
+        innerText = pct >= 18 ? s.label : pct >= 7 ? (s.cls === "tl-wait" ? "대기" : `${s.years}년`) : "";
+      }
       return `<div class="tl-seg ${s.cls}" style="width: ${pct}%" title="${s.label}">${innerText}</div>`;
     })
     .join("");
