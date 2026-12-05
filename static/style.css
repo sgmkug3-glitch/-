@@ -3227,3 +3227,29 @@ html, body {
   max-width: 100%;
   box-sizing: border-box;
 }
+
+
+/* 세부 비중 직접 조절 요약 바 */
+#custom-weights-collapse {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+}
+.custom-weights-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: #ECFDF5;
+  border: 1px solid #BBF7D0;
+  font-size: 12.5px;
+  color: #14532D;
+}
+.custom-weights-summary strong {
+  color: #15803D;
+}

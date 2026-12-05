@@ -936,6 +936,7 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
         monthlySaving: Number(card.dataset.saving || 300000),
       };
       grid.querySelectorAll(".strategy-card").forEach((c) => c.classList.toggle("active", c === card));
+      syncCustomWeightSlidersFromStrategy();
       showMascotToast(`포리가 ${preset.name} 전략으로 그래프를 그리고 있어요!`);
       try {
         await fetchPlan({ animateChange: false });
@@ -944,6 +945,51 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
       }
     });
   });
+
+  state.shortfallContext = { goalAmount, monthsToRetire, assets, inflationPct };
+  syncCustomWeightSlidersFromStrategy();
+}
+
+function syncCustomWeightSlidersFromStrategy() {
+  const strat = state.selectedStrategy;
+  if (!strat) return;
+  ASSET_KEYS.forEach((k) => {
+    const el = document.getElementById(`w-${k}`);
+    if (el) {
+      el.value = String(strat.weights[k] ?? 0);
+      el.style.setProperty("--range-pct", `${Number(el.value || 0)}%`);
+    }
+  });
+  updateCustomStrategyMetrics(strat.weights);
+}
+
+function updateCustomStrategyMetrics(weights) {
+  const ctx = state.shortfallContext;
+  if (!ctx) return { neededMonthly: 300000, nomPct: 4.11 };
+
+  const nomPct =
+    (weights.deposit * ctx.assets.deposit.cagr_pct +
+      weights.bond * ctx.assets.bond.cagr_pct +
+      weights.stock * ctx.assets.stock.cagr_pct) /
+    100;
+  const realAnnual = Math.max(0.002, (nomPct - ctx.inflationPct) / 100);
+  const rMonth = realAnnual / 12;
+  const factor = (Math.pow(1 + rMonth, ctx.monthsToRetire) - 1) / rMonth;
+  const neededMonthly = ctx.goalAmount > 0 ? Math.round(ctx.goalAmount / factor) : 300000;
+
+  const retEl = document.getElementById("custom-return-pct");
+  const monEl = document.getElementById("custom-needed-monthly");
+  if (retEl) retEl.textContent = `연 ${nomPct.toFixed(2)}%`;
+  if (monEl) monEl.textContent = `${fmtManWon(neededMonthly)}`;
+
+  ASSET_KEYS.forEach((k) => {
+    const valEl = document.getElementById(`w-${k}-val`);
+    const pct = Number(weights[k] || 0);
+    const amt = Math.round((neededMonthly * pct) / 100);
+    if (valEl) valEl.textContent = `${pct}% · ${fmtManWon(amt)}`;
+  });
+
+  return { neededMonthly, nomPct };
 }
 
 async function fetchLifeSimulation(monthlyPresent, monthlyNominal) {
@@ -1873,6 +1919,27 @@ document.addEventListener("DOMContentLoaded", async () => {
       await fetchPlan();
     });
   }
+
+  let customWeightTimer = null;
+  document.querySelectorAll(".weight-slider").forEach((slider) => {
+    slider.addEventListener("input", (e) => {
+      balanceWeightSliders(e.target.dataset.asset);
+      const weights = getWeightsFromUi();
+      const { neededMonthly } = updateCustomStrategyMetrics(weights);
+      state.selectedStrategy = {
+        id: "custom",
+        weights,
+        monthlySaving: neededMonthly,
+      };
+      document.querySelectorAll(".strategy-card").forEach((c) => c.classList.remove("active"));
+      clearTimeout(customWeightTimer);
+      customWeightTimer = setTimeout(() => {
+        if (!document.getElementById("plan-section")?.hidden) {
+          fetchPlan();
+        }
+      }, 220);
+    });
+  });
 
   // 챗봇 폼
   document.getElementById("chat-form-1").addEventListener("submit", handleChatSubmit);

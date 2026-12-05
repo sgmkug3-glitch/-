@@ -474,6 +474,31 @@
             <span class="strategy-hint">카드를 클릭하면 아래 그래프에 반영돼요</span>
           </div>
           <div class="strategy-cards-grid" id="strategy-cards-grid"></div>
+
+          <details class="weight-advanced-collapse" id="custom-weights-collapse">
+            <summary>⚙️ 내 마음대로 세부 비중(%) 직접 조절하기</summary>
+            <div class="custom-weights-summary" id="custom-weights-summary">
+              <span>예상 연 수익률: <strong id="custom-return-pct">-</strong></span>
+              <span>필요 월 저축: <strong id="custom-needed-monthly">-</strong></span>
+            </div>
+            <div class="weight-sliders" id="weight-sliders">
+              <div class="weight-row">
+                <label for="w-deposit">예금</label>
+                <input type="range" id="w-deposit" class="weight-slider" data-asset="deposit" min="0" max="100" value="40" />
+                <span class="weight-val" id="w-deposit-val">40%</span>
+              </div>
+              <div class="weight-row">
+                <label for="w-bond">채권</label>
+                <input type="range" id="w-bond" class="weight-slider" data-asset="bond" min="0" max="100" value="20" />
+                <span class="weight-val" id="w-bond-val">20%</span>
+              </div>
+              <div class="weight-row">
+                <label for="w-stock">주식</label>
+                <input type="range" id="w-stock" class="weight-slider" data-asset="stock" min="0" max="100" value="40" />
+                <span class="weight-val" id="w-stock-val">40%</span>
+              </div>
+            </div>
+          </details>
         </div>
 
         <!-- 생애 타임라인 바 (x축 나이와 정렬) -->
