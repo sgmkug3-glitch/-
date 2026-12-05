@@ -1344,6 +1344,38 @@ const pensionStartLinePlugin = {
   },
 };
 
+function renderSimpleCrisisCard(data) {
+  const card = document.getElementById("crisis-simple-card");
+  if (!card) return;
+  const rows = data?.crisis_comparison?.rebalance?.comparison_table?.rows;
+  if (!data?.crisis_enabled || !Array.isArray(rows) || rows.length < 4) {
+    card.hidden = true;
+    return;
+  }
+
+  const lossRow = rows.find((r) => r.label.includes("위기 손실액")) || rows[2];
+  const endRow = rows.find((r) => r.label.includes("90세 잔액")) || rows[3];
+
+  const noRebDrop = Math.abs(Number(lossRow.no_rebalance_val || 0));
+  const rebDrop = Math.abs(Number(lossRow.rebalance_val || 0));
+
+  document.getElementById("cs-noreb-drop").textContent = `폭락 손실 -${fmtEokMan(noRebDrop)}`;
+  document.getElementById("cs-noreb-end").textContent = endRow.no_rebalance_text || "-";
+
+  document.getElementById("cs-reb-drop").textContent = `폭락 손실 -${fmtEokMan(rebDrop)}`;
+  document.getElementById("cs-reb-end").textContent = endRow.rebalance_text || "-";
+
+  const savedAmt = Math.max(0, Math.round(noRebDrop - rebDrop));
+  const tipEl = document.getElementById("cs-tdf-tip");
+  if (tipEl) {
+    tipEl.innerHTML =
+      savedAmt > 0
+        ? `💡 <strong>TDF 리밸런싱 효과:</strong> 젊을 땐 주식, 은퇴가 가까워질수록 예금·채권 비중을 늘리면 폭락 직후 손실을 약 <strong>${fmtEokMan(savedAmt)}</strong> 줄일 수 있어요!`
+        : `💡 <strong>TDF 전략 핵심:</strong> 젊을 땐 주식 비중을 높이고, 은퇴가 가까워질수록 예금·채권 비중을 늘리면 폭락 충격을 크게 줄일 수 있어요.`;
+  }
+  card.hidden = false;
+}
+
 function renderPlanChart(planData) {
   const ctx = document.getElementById("plan-chart").getContext("2d");
   const labels = planData.timeline.map((t) => String(t.age));
@@ -1515,7 +1547,7 @@ async function fetchPlan(options = {}) {
         target_monthly_living,
         monthly_pension_present,
         inflation_rate,
-        crisis: false,
+        crisis: state.crisisEnabled,
       }),
     });
     const data = await res.json();
@@ -1523,6 +1555,7 @@ async function fetchPlan(options = {}) {
 
     state.planData = data;
     setDynamicCautions("plan", data.cautions);
+    renderSimpleCrisisCard(data);
     renderPlanChart(data);
     return;
   } catch (err) {
@@ -1776,14 +1809,17 @@ document.addEventListener("DOMContentLoaded", async () => {
       b.classList.toggle("active", b.dataset.d === "40" && b.dataset.b === "20" && b.dataset.s === "40");
     });
 
-    ["pension-result-section", "plan-section", "plan-dirty-bar", "crisis-summary"].forEach((id) => {
+    ["pension-result-section", "plan-section", "plan-dirty-bar", "crisis-summary", "crisis-simple-card"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.hidden = true;
     });
     const flip = document.getElementById("pension-flip-card");
     if (flip) flip.classList.remove("flipped");
     const crisisBtn = document.getElementById("crisis-toggle-btn");
-    if (crisisBtn) crisisBtn.classList.remove("active");
+    if (crisisBtn) {
+      crisisBtn.classList.remove("active");
+      crisisBtn.textContent = "📉 은퇴 직후 폭락(-54.5%) 시뮬레이션";
+    }
 
     const chat1 = document.getElementById("chat-messages-1");
     if (chat1) {
@@ -1915,8 +1951,18 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   const crisisBtn = document.getElementById("crisis-toggle-btn");
   if (crisisBtn) {
-    crisisBtn.addEventListener("click", async () => {
-      await fetchPlan();
+    crisisBtn.addEventListener("click", async (e) => {
+      state.crisisEnabled = !state.crisisEnabled;
+      e.currentTarget.classList.toggle("active", state.crisisEnabled);
+      e.currentTarget.textContent = state.crisisEnabled
+        ? "📉 폭락 시뮬레이션 숨기기"
+        : "📉 은퇴 직후 폭락(-54.5%) 시뮬레이션";
+      showMascotToast("포리가 폭락·TDF 시나리오를 계산하고 있어요!");
+      try {
+        await fetchPlan();
+      } finally {
+        hideMascotToast();
+      }
     });
   }
 
