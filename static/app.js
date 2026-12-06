@@ -936,6 +936,7 @@ function renderShortfallGoalAndStrategies(pensionMonthlyPresent, desiredMonthly)
         monthlySaving: Number(card.dataset.saving || 300000),
       };
       grid.querySelectorAll(".strategy-card").forEach((c) => c.classList.toggle("active", c === card));
+      state.customReturnOverride = null;
       syncCustomWeightSlidersFromStrategy();
       showMascotToast(`포리가 ${preset.name} 전략으로 그래프를 그리고 있어요!`);
       try {
@@ -963,23 +964,25 @@ function syncCustomWeightSlidersFromStrategy() {
   updateCustomStrategyMetrics(strat.weights);
 }
 
-function updateCustomStrategyMetrics(weights) {
+function updateCustomStrategyMetrics(weights, overrideNomPct = null) {
   const ctx = state.shortfallContext;
   if (!ctx) return { neededMonthly: 300000, nomPct: 4.11 };
 
-  const nomPct =
+  const autoNomPct =
     (weights.deposit * ctx.assets.deposit.cagr_pct +
       weights.bond * ctx.assets.bond.cagr_pct +
       weights.stock * ctx.assets.stock.cagr_pct) /
     100;
+  const nomPct =
+    overrideNomPct !== null && Number.isFinite(overrideNomPct) ? Math.max(0, Math.min(20, overrideNomPct)) : autoNomPct;
   const realAnnual = Math.max(0.002, (nomPct - ctx.inflationPct) / 100);
   const rMonth = realAnnual / 12;
   const factor = (Math.pow(1 + rMonth, ctx.monthsToRetire) - 1) / rMonth;
   const neededMonthly = ctx.goalAmount > 0 ? Math.round(ctx.goalAmount / factor) : 300000;
 
-  const retEl = document.getElementById("custom-return-pct");
+  const retInput = document.getElementById("custom-return-input");
   const monEl = document.getElementById("custom-needed-monthly");
-  if (retEl) retEl.textContent = `연 ${nomPct.toFixed(2)}%`;
+  if (retInput && overrideNomPct === null) retInput.value = nomPct.toFixed(2);
   if (monEl) monEl.textContent = `${fmtManWon(neededMonthly)}`;
 
   ASSET_KEYS.forEach((k) => {
@@ -1970,8 +1973,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll(".weight-slider").forEach((slider) => {
     slider.addEventListener("input", (e) => {
       balanceWeightSliders(e.target.dataset.asset);
+      state.customReturnOverride = null;
       const weights = getWeightsFromUi();
-      const { neededMonthly } = updateCustomStrategyMetrics(weights);
+      const { neededMonthly } = updateCustomStrategyMetrics(weights, null);
       state.selectedStrategy = {
         id: "custom",
         weights,
@@ -1986,6 +1990,45 @@ document.addEventListener("DOMContentLoaded", async () => {
       }, 220);
     });
   });
+
+  const customReturnInput = document.getElementById("custom-return-input");
+  const customReturnResetBtn = document.getElementById("custom-return-reset-btn");
+  if (customReturnInput) {
+    customReturnInput.addEventListener("input", () => {
+      const val = Number(customReturnInput.value);
+      if (!Number.isFinite(val) || val < 0) return;
+      state.customReturnOverride = val;
+      const weights = getWeightsFromUi();
+      const { neededMonthly } = updateCustomStrategyMetrics(weights, val);
+      state.selectedStrategy = {
+        id: "custom",
+        weights,
+        monthlySaving: neededMonthly,
+      };
+      document.querySelectorAll(".strategy-card").forEach((c) => c.classList.remove("active"));
+      clearTimeout(customWeightTimer);
+      customWeightTimer = setTimeout(() => {
+        if (!document.getElementById("plan-section")?.hidden) {
+          fetchPlan();
+        }
+      }, 240);
+    });
+  }
+  if (customReturnResetBtn) {
+    customReturnResetBtn.addEventListener("click", () => {
+      state.customReturnOverride = null;
+      const weights = getWeightsFromUi();
+      const { neededMonthly } = updateCustomStrategyMetrics(weights, null);
+      state.selectedStrategy = {
+        id: "custom",
+        weights,
+        monthlySaving: neededMonthly,
+      };
+      if (!document.getElementById("plan-section")?.hidden) {
+        fetchPlan();
+      }
+    });
+  }
 
   // 챗봇 폼
   document.getElementById("chat-form-1").addEventListener("submit", handleChatSubmit);

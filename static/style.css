@@ -3333,3 +3333,40 @@ html, body {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* 접이식 패널 내 예상 연 수익률 직접 입력 */
+.custom-return-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+}
+.custom-return-edit input {
+  width: 68px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1.5px solid #86EFAC;
+  border-radius: 8px;
+  background: #FFFFFF;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: #15803D;
+  text-align: right;
+}
+.custom-return-reset {
+  border: 1px solid #86EFAC;
+  background: #FFFFFF;
+  color: #15803D;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.custom-return-reset:hover {
+  background: #16A34A;
+  color: #FFFFFF;
+}

@@ -478,7 +478,12 @@
           <details class="weight-advanced-collapse" id="custom-weights-collapse">
             <summary>⚙️ 내 마음대로 세부 비중(%) 직접 조절하기</summary>
             <div class="custom-weights-summary" id="custom-weights-summary">
-              <span>예상 연 수익률: <strong id="custom-return-pct">-</strong></span>
+              <label class="custom-return-edit">
+                <span>예상 연 수익률:</span>
+                <input type="number" id="custom-return-input" min="0" max="20" step="0.1" value="4.11" aria-label="예상 연 수익률 (%)" />
+                <span>%</span>
+                <button type="button" class="custom-return-reset" id="custom-return-reset-btn" title="한국 실제 20년 데이터 기준으로 되돌리기">자동</button>
+              </label>
               <span>필요 월 저축: <strong id="custom-needed-monthly">-</strong></span>
             </div>
             <div class="weight-sliders" id="weight-sliders">
