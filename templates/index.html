@@ -9,8 +9,32 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
+  <!-- 4자리 비밀번호 잠금 화면 -->
+  <div class="pin-lock-overlay" id="pin-lock-overlay" {% if is_authenticated %}hidden{% endif %}>
+    <form class="pin-lock-card" id="pin-form" autocomplete="off">
+      <div class="mascot-ring">
+        <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="마스코트 포리" class="mascot-loader-img" />
+      </div>
+      <h2 class="pin-title">연금 체력 연구소</h2>
+      <p class="pin-sub">접속하려면 4자리 비밀번호를 입력해 주세요.</p>
+      <input
+        type="password"
+        id="pin-input"
+        class="pin-input"
+        inputmode="numeric"
+        maxlength="4"
+        pattern="[0-9]*"
+        placeholder="••••"
+        aria-label="4자리 비밀번호"
+        required
+      />
+      <p class="pin-error-msg" id="pin-error-msg" hidden></p>
+      <button type="submit" class="btn-primary pin-submit-btn" id="pin-submit-btn">입장하기</button>
+    </form>
+  </div>
+
   <!-- 앱 진입 시 귀여운 마스코트 스플래시 로더 -->
-  <div class="mascot-loader" id="mascot-loader" role="status" aria-live="polite">
+  <div class="mascot-loader" id="mascot-loader" role="status" aria-live="polite" {% if not is_authenticated %}hidden{% endif %}>
     <div class="mascot-loader-card">
       <div class="mascot-ring">
         <img src="{{ url_for('static', filename='images/mascot.jpg') }}" alt="연금 체력 연구소 마스코트 포리" class="mascot-loader-img" />

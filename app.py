@@ -1,3 +1,6 @@
+from datetime import timedelta
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -6,7 +9,7 @@ import time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, session
 import requests
 
 import config
@@ -29,6 +32,22 @@ app = Flask(
     template_folder=os.path.join(config.BASE_DIR, "templates"),
     static_folder=os.path.join(config.BASE_DIR, "static"),
 )
+
+APP_PIN = os.getenv("APP_PIN", "1111").strip() or "1111"
+_secret_seed = os.getenv("APP_SECRET_KEY", "").strip() or f"{APP_PIN}:{os.getenv('GEMINI_API_KEY', 'pori')}"
+app.secret_key = hashlib.sha256(_secret_seed.encode("utf-8")).hexdigest()
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+
+@app.before_request
+def _require_pin_for_api():
+    """인증되지 않은 요청은 /api/auth 외의 API 접근을 차단한다."""
+    path = request.path or ""
+    if path.startswith("/api/") and path not in ("/api/auth", "/api/logout"):
+        if not session.get("authenticated"):
+            return jsonify({"error": "비밀번호 인증이 필요합니다."}), 401
 
 
 class VercelPathMiddleware:
@@ -102,7 +121,26 @@ _warmup_data_caches()
 def index():
     """메인 페이지(index.html)를 렌더링한다."""
     logger.info("[REQUEST] GET /")
-    return render_template("index.html")
+    return render_template("index.html", is_authenticated=bool(session.get("authenticated")))
+
+
+@app.route("/api/auth", methods=["POST"])
+def api_auth():
+    """4자리 비밀번호를 검증하고 세션을 발급한다."""
+    data = request.get_json(silent=True) or {}
+    pin = str(data.get("pin", "")).strip()
+    if hmac.compare_digest(pin, APP_PIN):
+        session["authenticated"] = True
+        session.permanent = True
+        return jsonify({"ok": True})
+    return jsonify({"ok": False, "error": "비밀번호가 올바르지 않습니다."}), 401
+
+
+@app.route("/api/logout", methods=["POST"])
+def api_logout():
+    """세션을 초기화한다."""
+    session.pop("authenticated", None)
+    return jsonify({"ok": True})
 
 
 @app.route("/health", methods=["GET"])

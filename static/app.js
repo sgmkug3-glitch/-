@@ -1708,13 +1708,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     const loader = document.getElementById("mascot-loader");
     if (loader) loader.classList.add("is-hidden");
   };
-  setTimeout(hideSplashLoader, 1500);
 
   console.log("[PAGE] 내 노후 연금 시뮬레이터 초기화 시작");
   initInfoPopovers();
   bindMoneyInputs();
 
-  await Promise.all([fetchCautions(), fetchAssumptions()]);
+  const bootstrapAppData = async () => {
+    setTimeout(hideSplashLoader, 1500);
+    await Promise.all([fetchCautions(), fetchAssumptions()]);
+    try {
+      await fetchPopulation();
+    } finally {
+      setTimeout(hideSplashLoader, 450);
+    }
+  };
 
   // 탭 버튼
   document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -2065,10 +2072,51 @@ document.addEventListener("DOMContentLoaded", async () => {
     el.addEventListener("input", observerRangeSync);
   });
 
-  try {
-    await fetchPopulation();
-  } finally {
-    setTimeout(hideSplashLoader, 450);
+  const pinOverlay = document.getElementById("pin-lock-overlay");
+  const pinForm = document.getElementById("pin-form");
+  const pinInput = document.getElementById("pin-input");
+  const pinError = document.getElementById("pin-error-msg");
+
+  if (pinOverlay && !pinOverlay.hidden && pinForm) {
+    if (pinInput) pinInput.focus();
+    pinForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pin = (pinInput ? pinInput.value : "").trim();
+      if (pinError) pinError.hidden = true;
+      try {
+        const res = await fetch("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          if (pinError) {
+            pinError.textContent = data.error || "비밀번호가 올바르지 않습니다.";
+            pinError.hidden = false;
+          }
+          if (pinInput) {
+            pinInput.value = "";
+            pinInput.focus();
+          }
+          return;
+        }
+        pinOverlay.hidden = true;
+        const loader = document.getElementById("mascot-loader");
+        if (loader) {
+          loader.hidden = false;
+          loader.classList.remove("is-hidden");
+        }
+        await bootstrapAppData();
+      } catch (_err) {
+        if (pinError) {
+          pinError.textContent = "잠시 후 다시 시도해 주세요.";
+          pinError.hidden = false;
+        }
+      }
+    });
+  } else {
+    await bootstrapAppData();
   }
 });
 
