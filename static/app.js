@@ -2076,6 +2076,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   const pinForm = document.getElementById("pin-form");
   const pinInput = document.getElementById("pin-input");
   const pinError = document.getElementById("pin-error-msg");
+  const lockNowBtn = document.getElementById("lock-now-btn");
+
+  if (lockNowBtn && pinOverlay) {
+    lockNowBtn.addEventListener("click", async () => {
+      try {
+        await fetch("/api/logout", { method: "POST" });
+      } catch (_err) {
+        // ignore network errors on logout
+      }
+      if (pinInput) pinInput.value = "";
+      if (pinError) pinError.hidden = true;
+      pinOverlay.hidden = false;
+      if (pinInput) pinInput.focus();
+    });
+  }
 
   if (pinOverlay && !pinOverlay.hidden && pinForm) {
     if (pinInput) pinInput.focus();

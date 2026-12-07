@@ -3436,3 +3436,33 @@ html, body {
 .pin-submit-btn {
   width: 100%;
 }
+
+
+/* 상단 수동 잠금 버튼 */
+.lock-now-btn {
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #475569;
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+.lock-now-btn:hover {
+  background: #FEE2E2;
+  border-color: #FCA5A5;
+  color: #B91C1C;
+}
+@media (max-width: 640px) {
+  .tab-nav {
+    grid-template-columns: 1fr 1fr auto;
+  }
+  .lock-now-btn {
+    padding: 10px 10px;
+    font-size: 12px;
+  }
+}

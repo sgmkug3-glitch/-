@@ -119,19 +119,20 @@ _warmup_data_caches()
 
 @app.route("/", methods=["GET"])
 def index():
-    """메인 페이지(index.html)를 렌더링한다."""
+    """메인 페이지(index.html)를 렌더링한다. 새로고침·재접속 시 항상 비밀번호 잠금을 요구한다."""
+    session.pop("authenticated", None)
     logger.info("[REQUEST] GET /")
-    return render_template("index.html", is_authenticated=bool(session.get("authenticated")))
+    return render_template("index.html", is_authenticated=False)
 
 
 @app.route("/api/auth", methods=["POST"])
 def api_auth():
-    """4자리 비밀번호를 검증하고 세션을 발급한다."""
+    """4자리 비밀번호를 검증하고 현재 탭 세션만 발급한다."""
     data = request.get_json(silent=True) or {}
     pin = str(data.get("pin", "")).strip()
     if hmac.compare_digest(pin, APP_PIN):
         session["authenticated"] = True
-        session.permanent = True
+        session.permanent = False
         return jsonify({"ok": True})
     return jsonify({"ok": False, "error": "비밀번호가 올바르지 않습니다."}), 401
 
