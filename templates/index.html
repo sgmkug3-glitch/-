@@ -597,6 +597,17 @@
           <span>📚 계산 기준과 출처 보기</span>
           <button type="button" class="info-btn" data-caution-key="sources" aria-label="주의사항 보기" aria-expanded="false">i<span class="info-dot" hidden></span></button>
         </summary>
+        <div class="formula-summary-box">
+          <div class="fsb-title">🧮 국민연금 예상 수령액 계산식</div>
+          <div class="fsb-eq">
+            <strong>기본연금액(연)</strong> = 비례상수(2026년 이후 <code>1.29</code>) × (<strong>A값</strong> + <strong>B값</strong>) × (1 + 0.05 × n ÷ 12)
+          </div>
+          <ul class="fsb-notes">
+            <li><strong>A값</strong>: 전체 가입자 평균소득(2026년 <code>3,193,511원</code>) / <strong>B값</strong>: 내 월급(하한 41만~상한 659만 원)을 수급 시점까지 임금상승률로 증액</li>
+            <li><strong>n</strong>: 20년(240개월) 초과 가입월수 (10~19년 가입 시 <code>50% + 5% × (가입연수 - 10)</code> 적용, 10년 미만은 반환일시금)</li>
+            <li><strong>오늘 가치 월 연금</strong> = (기본연금액 ÷ 12) ÷ (1 + 물가상승률)<sup>수급연도 - 2026</sup></li>
+          </ul>
+        </div>
         <div class="assumptions-table-wrap">
           <table class="assumptions-table">
             <thead>
