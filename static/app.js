@@ -980,9 +980,9 @@ function updateCustomStrategyMetrics(weights, overrideNomPct = null) {
   const factor = (Math.pow(1 + rMonth, ctx.monthsToRetire) - 1) / rMonth;
   const neededMonthly = ctx.goalAmount > 0 ? Math.round(ctx.goalAmount / factor) : 300000;
 
-  const retInput = document.getElementById("custom-return-input");
+  const retEl = document.getElementById("custom-return-pct");
   const monEl = document.getElementById("custom-needed-monthly");
-  if (retInput && overrideNomPct === null) retInput.value = nomPct.toFixed(2);
+  if (retEl) retEl.textContent = `연 ${nomPct.toFixed(2)}%`;
   if (monEl) monEl.textContent = `${fmtManWon(neededMonthly)}`;
 
   ASSET_KEYS.forEach((k) => {
@@ -1980,9 +1980,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll(".weight-slider").forEach((slider) => {
     slider.addEventListener("input", (e) => {
       balanceWeightSliders(e.target.dataset.asset);
-      state.customReturnOverride = null;
       const weights = getWeightsFromUi();
-      const { neededMonthly } = updateCustomStrategyMetrics(weights, null);
+      const { neededMonthly } = updateCustomStrategyMetrics(weights);
       state.selectedStrategy = {
         id: "custom",
         weights,
@@ -1997,45 +1996,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       }, 220);
     });
   });
-
-  const customReturnInput = document.getElementById("custom-return-input");
-  const customReturnResetBtn = document.getElementById("custom-return-reset-btn");
-  if (customReturnInput) {
-    customReturnInput.addEventListener("input", () => {
-      const val = Number(customReturnInput.value);
-      if (!Number.isFinite(val) || val < 0) return;
-      state.customReturnOverride = val;
-      const weights = getWeightsFromUi();
-      const { neededMonthly } = updateCustomStrategyMetrics(weights, val);
-      state.selectedStrategy = {
-        id: "custom",
-        weights,
-        monthlySaving: neededMonthly,
-      };
-      document.querySelectorAll(".strategy-card").forEach((c) => c.classList.remove("active"));
-      clearTimeout(customWeightTimer);
-      customWeightTimer = setTimeout(() => {
-        if (!document.getElementById("plan-section")?.hidden) {
-          fetchPlan();
-        }
-      }, 240);
-    });
-  }
-  if (customReturnResetBtn) {
-    customReturnResetBtn.addEventListener("click", () => {
-      state.customReturnOverride = null;
-      const weights = getWeightsFromUi();
-      const { neededMonthly } = updateCustomStrategyMetrics(weights, null);
-      state.selectedStrategy = {
-        id: "custom",
-        weights,
-        monthlySaving: neededMonthly,
-      };
-      if (!document.getElementById("plan-section")?.hidden) {
-        fetchPlan();
-      }
-    });
-  }
 
   // 챗봇 폼
   document.getElementById("chat-form-1").addEventListener("submit", handleChatSubmit);
